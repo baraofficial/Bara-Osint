@@ -10,6 +10,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
+import { fetchApiJson } from '../utils/api';
 
 interface KarhutlaPageProps {
   onOpenApiKeyModal?: () => void;
@@ -86,11 +87,12 @@ export const KarhutlaPage: React.FC<KarhutlaPageProps> = ({ onOpenApiKeyModal, r
       const sensor = localStorage.getItem('nasa_firms_sensor') || 'VIIRS_NOAA20_NRT';
       const days = timeToDays(timeFilter);
 
-      const res = await fetch(`/api/osint/karhutla?days=${days}&sensor=${encodeURIComponent(sensor)}`, {
-        headers: key ? { 'x-firms-key': key } : {},
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal memuat data satelit NASA');
+      const json = await fetchApiJson<KarhutlaResponse>(
+        `/api/osint/karhutla?days=${days}&sensor=${encodeURIComponent(sensor)}`,
+        {
+          headers: key ? { 'x-firms-key': key } : {},
+        }
+      );
       setData(json);
     } catch (e: any) {
       setError(e?.message || 'Gagal menghubungi NASA API');

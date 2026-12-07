@@ -11,6 +11,7 @@ import {
   Loader2,
   AlertCircle,
 } from 'lucide-react';
+import { fetchApiJson } from '../utils/api';
 
 interface CyberPatrolData {
   updatedAt: string;
@@ -81,9 +82,9 @@ export const CyberPatrolPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/osint/cyber-patrol${force ? '?refresh=1' : ''}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal memuat feed ancaman');
+      const json = await fetchApiJson<CyberPatrolData>(
+        `/api/osint/cyber-patrol${force ? '?refresh=1' : ''}`
+      );
       setData(json);
     } catch (e: any) {
       setError(e?.message || 'Koneksi ke feed intelijen terputus');

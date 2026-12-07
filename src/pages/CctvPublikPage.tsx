@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { CCTV_PORTALS } from '../data/referenceData';
 import { addHistory } from '../utils/history';
+import { fetchApiJson } from '../utils/api';
 
 interface StreamResult {
   videoId: string;
@@ -35,11 +36,12 @@ export const CctvPublikPage: React.FC = () => {
       setLoadingStreams(true);
       setError(null);
       try {
-        const res = await fetch(`/api/osint/cctv-search?q=${encodeURIComponent(q)}`, {
-          headers: apiKey.trim() ? { 'x-yt-key': apiKey.trim() } : {},
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Gagal mencari stream live');
+        const json = await fetchApiJson<{ streams: StreamResult[]; mode?: string }>(
+          `/api/osint/cctv-search?q=${encodeURIComponent(q)}`,
+          {
+            headers: apiKey.trim() ? { 'x-yt-key': apiKey.trim() } : {},
+          }
+        );
         const list: StreamResult[] = json.streams || [];
         setStreams(list);
         setSearchMode(json.mode || 'PUBLIC_KEYLESS');

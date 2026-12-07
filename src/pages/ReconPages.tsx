@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { MenuId } from '../types';
+import { fetchApiJson } from '../utils/api';
 import { INDONESIAN_PREFIXES, PLN_UNIT_CODES } from '../data/referenceData';
 import { addHistory } from '../utils/history';
 
@@ -63,41 +64,29 @@ export const ReconPage: React.FC<ReconPageProps> = ({ type }) => {
 
       try {
         if (type === 'username') {
-          const r = await fetch(`/api/osint/username?target=${encodeURIComponent(target)}`);
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'Gagal memeriksa username');
+          const j = await fetchApiJson<any>(`/api/osint/username?target=${encodeURIComponent(target)}`);
           setResult(j);
           addHistory(target, 'Username Recon', `${j.foundCount}/${j.totalChecked} DITEMUKAN`);
         } else if (type === 'email') {
-          const r = await fetch(`/api/osint/email?target=${encodeURIComponent(target)}`);
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'Gagal memeriksa email');
+          const j = await fetchApiJson<any>(`/api/osint/email?target=${encodeURIComponent(target)}`);
           setResult(j);
           addHistory(target, 'Email Recon', j.hasMx ? 'MX VALID' : 'NO MX');
         } else if (type === 'domain') {
-          const r = await fetch(`/api/osint/domain?target=${encodeURIComponent(target)}`);
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'Gagal menganalisis domain');
+          const j = await fetchApiJson<any>(`/api/osint/domain?target=${encodeURIComponent(target)}`);
           setResult(j);
           addHistory(j.domain, 'Domain Intelligence', `${j.a?.length || 0} A RECORD`);
         } else if (type === 'ip-lookup') {
-          const r = await fetch(`/api/osint/ip?target=${encodeURIComponent(target)}`);
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'Gagal melakukan IP lookup');
+          const j = await fetchApiJson<any>(`/api/osint/ip?target=${encodeURIComponent(target)}`);
           setResult(j);
           if (!target && j.ip) setQuery(j.ip);
           addHistory(j.ip, 'IP Lookup', `${j.countryCode} • ${j.asn}`);
         } else if (type === 'id-game') {
           const g = overrideGame || gamePlatform;
-          const r = await fetch(`/api/osint/game?game=${encodeURIComponent(g)}&target=${encodeURIComponent(target)}`);
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'Akun game tidak ditemukan');
+          const j = await fetchApiJson<any>(`/api/osint/game?game=${encodeURIComponent(g)}&target=${encodeURIComponent(target)}`);
           setResult(j);
           addHistory(`${g}:${target}`, 'ID Game Recon', j.username);
         } else if (type === 'gempa') {
-          const r = await fetch('/api/osint/gempa');
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'Gagal memuat data BMKG');
+          const j = await fetchApiJson<any>('/api/osint/gempa');
           setResult(j);
         }
       } catch (e: any) {

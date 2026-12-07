@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { MenuId } from '../types';
 import { getHistory, clearHistory, HistoryEntry, addHistory } from '../utils/history';
+import { fetchApiJson } from '../utils/api';
 
 interface OtherPagesProps {
   type: MenuId;
@@ -119,9 +120,7 @@ export const OtherPages: React.FC<OtherPagesProps> = ({ type, onNavigate, onOpen
     setIntelLoading(true);
     setIntelError(null);
     try {
-      const r = await fetch(`/api/osint/intel-center?q=${encodeURIComponent(qStr)}`);
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || 'Gagal memuat Intel Center');
+      const j = await fetchApiJson<any>(`/api/osint/intel-center?q=${encodeURIComponent(qStr)}`);
       setIntelData(j);
     } catch (e: any) {
       setIntelError(e?.message || 'Gagal memuat Intel Center');
@@ -145,9 +144,7 @@ export const OtherPages: React.FC<OtherPagesProps> = ({ type, onNavigate, onOpen
     setSecLoading(true);
     setSecError(null);
     try {
-      const r = await fetch(`/api/osint/security-lab?target=${encodeURIComponent(secTarget.trim())}`);
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || 'Gagal mengaudit domain');
+      const j = await fetchApiJson<any>(`/api/osint/security-lab?target=${encodeURIComponent(secTarget.trim())}`);
       setSecResult(j);
       addHistory(j.domain, 'Security Lab', `GRADE ${j.grade} (${j.score}/100)`);
     } catch (e: any) {

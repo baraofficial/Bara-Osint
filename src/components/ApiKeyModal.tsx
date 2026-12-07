@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Flame,
 } from 'lucide-react';
+import { fetchApiJson } from '../utils/api';
 
 interface ApiKeyModalProps {
   isOpen: boolean;
@@ -52,15 +53,12 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
     setIsTesting(true);
     setStatusMsg(null);
     try {
-      const res = await fetch(`/api/osint/karhutla?days=1&sensor=${encodeURIComponent(selectedSensor)}`, {
-        headers: { 'x-firms-key': cleaned },
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setIsTesting(false);
-        setStatusMsg({ type: 'error', text: json.error || 'MAP_KEY ditolak oleh server NASA FIRMS.' });
-        return;
-      }
+      const json = await fetchApiJson<any>(
+        `/api/osint/karhutla?days=1&sensor=${encodeURIComponent(selectedSensor)}`,
+        {
+          headers: { 'x-firms-key': cleaned },
+        }
+      );
 
       localStorage.setItem('nasa_firms_map_key', cleaned);
       localStorage.setItem('nasa_firms_sensor', selectedSensor);
@@ -73,9 +71,9 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
       setTimeout(() => {
         onClose();
       }, 1000);
-    } catch {
+    } catch (e: any) {
       setIsTesting(false);
-      setStatusMsg({ type: 'error', text: 'Gagal menghubungi server verifikasi NASA FIRMS.' });
+      setStatusMsg({ type: 'error', text: e?.message || 'Gagal menghubungi server verifikasi NASA FIRMS.' });
     }
   };
 
