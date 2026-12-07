@@ -26,7 +26,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
   const [showKey, setShowKey] = useState(false);
   const [selectedSensor, setSelectedSensor] = useState('VIIRS_NOAA20_NRT');
   const [isTesting, setIsTesting] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'info'; text: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -40,29 +40,43 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const cleaned = firmsApiKey.trim();
     if (!cleaned) {
       localStorage.removeItem('nasa_firms_map_key');
       onKeyUpdated?.('');
-      setStatusMsg({ type: 'info', text: 'API Key dihapus. Beralih ke mode demo / feed publik.' });
+      setStatusMsg({ type: 'info', text: 'API Key dihapus. Beralih ke feed NASA EONET publik.' });
       return;
     }
 
     setIsTesting(true);
-    setTimeout(() => {
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/osint/karhutla?days=1&sensor=${encodeURIComponent(selectedSensor)}`, {
+        headers: { 'x-firms-key': cleaned },
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setIsTesting(false);
+        setStatusMsg({ type: 'error', text: json.error || 'MAP_KEY ditolak oleh server NASA FIRMS.' });
+        return;
+      }
+
       localStorage.setItem('nasa_firms_map_key', cleaned);
       localStorage.setItem('nasa_firms_sensor', selectedSensor);
       setIsTesting(false);
       setStatusMsg({
         type: 'success',
-        text: 'MAP_KEY berhasil disimpan & terverifikasi! Terhubung ke server satelit NASA FIRMS.',
+        text: `MAP_KEY terverifikasi oleh NASA FIRMS! (${json.totalCount ?? 0} deteksi 24 jam di Indonesia).`,
       });
       onKeyUpdated?.(cleaned);
       setTimeout(() => {
         onClose();
-      }, 1200);
-    }, 800);
+      }, 1000);
+    } catch {
+      setIsTesting(false);
+      setStatusMsg({ type: 'error', text: 'Gagal menghubungi server verifikasi NASA FIRMS.' });
+    }
   };
 
   const handleClear = () => {
@@ -177,10 +191,16 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
             className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
               statusMsg.type === 'success'
                 ? 'bg-emerald-950/40 border-emerald-900/50 text-emerald-400'
+                : statusMsg.type === 'error'
+                ? 'bg-red-950/40 border-red-900/50 text-red-400'
                 : 'bg-[#181818] border-[#2A2A2A] text-[#AAAAAA]'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+            <CheckCircle2
+              className={`w-4 h-4 shrink-0 ${
+                statusMsg.type === 'error' ? 'text-red-400' : 'text-emerald-400'
+              }`}
+            />
             <span>{statusMsg.text}</span>
           </div>
         )}
@@ -195,7 +215,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               Hapus Key
             </button>
           ) : (
-            <span className="text-[11px] text-[#666666]">Kosongkan bila pakai mode demo</span>
+            <span className="text-[11px] text-[#666666]">Kosongkan bila pakai feed EONET publik</span>
           )}
 
           <div className="flex items-center gap-2">

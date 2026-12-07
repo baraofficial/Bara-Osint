@@ -196,15 +196,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* User Box - Sesuai video VALZOSINT */}
+          {/* Operator User Box */}
           <div className="mt-3.5 p-2 rounded-lg bg-[#161616] border border-[#262626] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-full bg-[#1F1F1F] border border-[#333333] flex items-center justify-center font-bold text-xs text-white">
-                V
+              <div className="w-7 h-7 rounded-full bg-[#1F1F1F] border border-[#333333] flex items-center justify-center font-bold text-xs text-[#7C3AED]">
+                B
               </div>
               <div className="flex flex-col">
-                <span className="text-xs font-semibold text-white tracking-tight leading-snug">VALZOSINT</span>
-                <span className="text-[10px] font-mono text-[#888888]">@123456</span>
+                <span className="text-xs font-semibold text-white tracking-tight leading-snug">BARAOSINT</span>
+                <span className="text-[10px] font-mono text-[#888888]">@intel-ops</span>
               </div>
             </div>
             <div className="flex items-center gap-1.5 bg-[#0F0F0F] px-2 py-0.5 rounded border border-[#262626]">

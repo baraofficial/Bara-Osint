@@ -28,7 +28,12 @@ export default function App() {
       case 'cyber-patrol':
         return <CyberPatrolPage />;
       case 'karhutla':
-        return <KarhutlaPage onOpenApiKeyModal={() => setApiKeyModalOpen(true)} />;
+        return (
+          <KarhutlaPage
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+            refreshTrigger={keyUpdateTick}
+          />
+        );
       case 'cctv-publik':
         return <CctvPublikPage />;
       case 'plat-nomor':
@@ -42,9 +47,16 @@ export default function App() {
       case 'id-game':
       case 'pln':
       case 'gempa':
-        return <ReconPage type={activeMenu} />;
+        return <ReconPage key={activeMenu} type={activeMenu} />;
       default:
-        return <OtherPages type={activeMenu} onNavigate={setActiveMenu} />;
+        return (
+          <OtherPages
+            key={activeMenu}
+            type={activeMenu}
+            onNavigate={setActiveMenu}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+          />
+        );
     }
   };
 
