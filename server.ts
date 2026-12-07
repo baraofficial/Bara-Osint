@@ -2,13 +2,18 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createOsintApp } from './server/osintApp.ts';
+import { handleOsintRequest } from './api/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = createOsintApp();
+const app = express();
+app.disable('x-powered-by');
 const PORT = Number(process.env.PORT) || 3000;
+
+app.all('/api/*', (req, res) => {
+  void handleOsintRequest(req, res);
+});
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
