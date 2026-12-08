@@ -12,6 +12,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { fetchApiJson } from '../utils/api';
+import { WorldThreatMap } from '../components/WorldThreatMap';
 
 interface CyberPatrolData {
   updatedAt: string;
@@ -61,12 +62,6 @@ interface CyberPatrolData {
     cisa: boolean;
     sans: boolean;
   };
-}
-
-function projectToSvg(lat: number, lon: number) {
-  const x = ((lon + 180) / 360) * 1000;
-  const y = ((90 - lat) / 180) * 500;
-  return { x: Math.max(10, Math.min(990, x)), y: Math.max(10, Math.min(490, y)) };
 }
 
 export const CyberPatrolPage: React.FC = () => {
@@ -335,59 +330,7 @@ export const CyberPatrolPage: React.FC = () => {
             </span>
           </div>
 
-          <div className="mt-3 relative h-[280px] bg-[#0F0F0F] border border-[#262626] rounded-lg overflow-hidden flex items-center justify-center">
-            <div
-              className="absolute inset-0 opacity-20"
-              style={{
-                backgroundImage:
-                  'linear-gradient(to right, #262626 1px, transparent 1px), linear-gradient(to bottom, #262626 1px, transparent 1px)',
-                backgroundSize: '32px 32px',
-              }}
-            />
-
-            <svg className="w-full h-full" viewBox="0 0 1000 500" fill="none" xmlns="http://www.w3.org/2000/svg">
-              {/* World continent silhouettes */}
-              <path d="M110 90 Q180 60 280 95 L300 185 Q240 250 185 255 L125 190 Z" fill="#222222" />
-              <path d="M245 275 Q305 290 325 385 L275 465 Q240 410 230 330 Z" fill="#222222" />
-              <path d="M465 95 Q545 85 570 155 L505 195 Q455 170 465 95 Z" fill="#222222" />
-              <path d="M465 205 Q555 215 585 320 L520 420 Q455 340 465 205 Z" fill="#222222" />
-              <path d="M575 95 Q740 70 865 145 L830 265 Q690 260 580 185 Z" fill="#222222" />
-              <path d="M770 295 Q845 290 895 335 L815 350 Z" fill="#7C3AED" opacity="0.28" />
-              <path d="M785 365 Q875 355 895 430 L795 450 Z" fill="#222222" />
-
-              {/* Real geolocated attack nodes */}
-              {(data?.mapNodes || []).map((node, idx) => {
-                const { x, y } = projectToSvg(node.lat, node.lon);
-                const idPt = projectToSvg(-2.5, 118.0);
-                return (
-                  <g key={`${node.ip}-${idx}`}>
-                    <line
-                      x1={x}
-                      y1={y}
-                      x2={idPt.x}
-                      y2={idPt.y}
-                      stroke="#EF4444"
-                      strokeWidth="1"
-                      strokeDasharray="3 3"
-                      opacity="0.45"
-                    />
-                    <circle cx={x} cy={y} r="7" fill="#EF4444" opacity="0.22" />
-                    <circle cx={x} cy={y} r="3.2" fill="#EF4444" />
-                    <title>{`${node.ip} (${node.city}, ${node.country}) - ${node.type}`}</title>
-                  </g>
-                );
-              })}
-
-              {/* Indonesia target reference marker */}
-              <circle cx={projectToSvg(-2.5, 118.0).x} cy={projectToSvg(-2.5, 118.0).y} r="10" fill="#7C3AED" opacity="0.3" />
-              <circle cx={projectToSvg(-2.5, 118.0).x} cy={projectToSvg(-2.5, 118.0).y} r="4.5" fill="#7C3AED" stroke="#FFFFFF" strokeWidth="1.5" />
-            </svg>
-
-            <div className="absolute bottom-2 left-2 right-2 bg-[#121212]/90 border border-[#262626] rounded px-2.5 py-1.5 text-[10px] font-mono text-[#AAAAAA] flex flex-wrap items-center justify-between gap-2">
-              <span>Node Terdeteksi: {data?.mapNodes.slice(0, 3).map((n) => `${n.ip} (${n.country})`).join(' • ') || 'Memuat...'}</span>
-              <span className="text-[#7C3AED]">GeoIP Live</span>
-            </div>
-          </div>
+          <WorldThreatMap nodes={data?.mapNodes || []} />
 
           <div className="mt-3 grid grid-cols-3 gap-2 pt-2 border-t border-[#262626] text-center">
             <div className="p-2 rounded bg-[#0F0F0F] border border-[#262626]">
