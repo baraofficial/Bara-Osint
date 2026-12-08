@@ -113,35 +113,86 @@ function setCached<T>(key: string, data: T, ttlMs: number): void {
   cache.set(key, { expiresAt: Date.now() + ttlMs, data });
 }
 
-// --- Country Centroids for Cyber Patrol Map ---
-const COUNTRY_COORDS: Record<string, { lat: number; lon: number; name: string }> = {
-  US: { lat: 38.9, lon: -97.0, name: 'United States' },
-  CN: { lat: 35.8, lon: 104.1, name: 'China' },
-  RU: { lat: 61.5, lon: 105.3, name: 'Russia' },
-  DE: { lat: 51.1, lon: 10.4, name: 'Germany' },
-  NL: { lat: 52.1, lon: 5.2, name: 'Netherlands' },
-  FR: { lat: 46.2, lon: 2.2, name: 'France' },
-  GB: { lat: 55.3, lon: -3.4, name: 'United Kingdom' },
-  SG: { lat: 1.35, lon: 103.8, name: 'Singapore' },
-  ID: { lat: -2.5, lon: 118.0, name: 'Indonesia' },
-  JP: { lat: 36.2, lon: 138.2, name: 'Japan' },
-  KR: { lat: 35.9, lon: 127.7, name: 'South Korea' },
-  BR: { lat: -14.2, lon: -51.9, name: 'Brazil' },
-  IN: { lat: 20.5, lon: 78.9, name: 'India' },
-  UA: { lat: 48.3, lon: 31.1, name: 'Ukraine' },
-  PL: { lat: 51.9, lon: 19.1, name: 'Poland' },
-  CA: { lat: 56.1, lon: -106.3, name: 'Canada' },
-  AU: { lat: -25.2, lon: 133.7, name: 'Australia' },
-  VN: { lat: 14.0, lon: 108.2, name: 'Vietnam' },
-  HK: { lat: 22.3, lon: 114.1, name: 'Hong Kong' },
-  TR: { lat: 38.9, lon: 35.2, name: 'Turkey' },
-  IR: { lat: 32.4, lon: 53.6, name: 'Iran' },
-  RO: { lat: 45.9, lon: 24.9, name: 'Romania' },
-  BG: { lat: 42.7, lon: 25.4, name: 'Bulgaria' },
-  LT: { lat: 55.1, lon: 23.8, name: 'Lithuania' },
-  SE: { lat: 60.1, lon: 18.6, name: 'Sweden' },
-  CH: { lat: 46.8, lon: 8.2, name: 'Switzerland' },
-};
+interface GeoIpInfo {
+  ip: string;
+  country: string;
+  countryCode: string;
+  city: string;
+  lat: number;
+  lon: number;
+  isp: string;
+  asn: string;
+}
+
+async function batchGeolocateIps(ips: string[]): Promise<Map<string, GeoIpInfo>> {
+  const result = new Map<string, GeoIpInfo>();
+  const uniqueIps = Array.from(new Set(ips.filter((ip) => net.isIP(ip) && !isPrivateOrReservedIp(ip)))).slice(0, 45);
+  if (!uniqueIps.length) return result;
+
+  try {
+    const batchRes = await fetch(
+      'http://ip-api.com/batch?fields=status,country,countryCode,city,lat,lon,isp,org,as,query',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'BARAOSINT-Intel/2.0' },
+        body: JSON.stringify(uniqueIps),
+        signal: AbortSignal.timeout(4500),
+      }
+    );
+    if (batchRes.ok) {
+      const items: any[] = await batchRes.json();
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          if (
+            item &&
+            item.status === 'success' &&
+            typeof item.lat === 'number' &&
+            typeof item.lon === 'number' &&
+            item.query
+          ) {
+            result.set(item.query, {
+              ip: item.query,
+              country: item.country || item.countryCode || 'Unknown',
+              countryCode: item.countryCode || 'UNK',
+              city: item.city || item.country || 'Unknown',
+              lat: item.lat,
+              lon: item.lon,
+              isp: item.isp || item.org || 'Unknown',
+              asn: item.as || '-',
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  // Fallback to ipwho.is for any unresolved priority IPs if batch failed
+  if (result.size === 0) {
+    const fallbackSettled = await Promise.allSettled(
+      uniqueIps.slice(0, 12).map((ip) =>
+        fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json())
+      )
+    );
+    for (const g of fallbackSettled) {
+      if (g.status === 'fulfilled' && g.value && g.value.success !== false && typeof g.value.latitude === 'number') {
+        result.set(g.value.ip, {
+          ip: g.value.ip,
+          country: g.value.country || g.value.country_code || 'Unknown',
+          countryCode: g.value.country_code || 'UNK',
+          city: g.value.city || g.value.country || 'Unknown',
+          lat: g.value.latitude,
+          lon: g.value.longitude,
+          isp: g.value.connection?.isp || g.value.connection?.org || 'Unknown',
+          asn: g.value.connection?.asn ? `AS${g.value.connection.asn}` : '-',
+        });
+      }
+    }
+  }
+
+  return result;
+}
 
 function classifyIndonesiaRegion(lat: number, lon: number): string {
   if (lon < 105.5 && lat > -6.0) return 'Sumatera';
@@ -220,23 +271,27 @@ async function handleCyberPatrol(searchParams: URLSearchParams, res: ServerRespo
       if (cached) return sendJson(res, 200, cached);
     }
 
-    const [feodoRes, phishRes, cisaRes, sansRes] = await Promise.allSettled([
+    const [feodoRes, phishRes, cisaRes, sansRes, blocklistRes] = await Promise.allSettled([
       fetch('https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.json', {
         headers: { 'User-Agent': 'BARAOSINT-Intel/2.0' },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(6000),
       }).then((r) => (r.ok ? r.json() : [])),
       fetch('https://openphish.com/feed.txt', {
         headers: { 'User-Agent': 'BARAOSINT-Intel/2.0' },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(6000),
       }).then((r) => (r.ok ? r.text() : '')),
       fetch('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', {
         headers: { 'User-Agent': 'BARAOSINT-Intel/2.0' },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(6000),
       }).then((r) => (r.ok ? r.json() : { vulnerabilities: [] })),
       fetch('https://isc.sans.edu/api/topips/records/15?json', {
         headers: { 'User-Agent': 'BARAOSINT-Intel/2.0' },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(6000),
       }).then((r) => (r.ok ? r.json() : [])),
+      fetch('https://api.blocklist.de/getlast.php?time=900', {
+        headers: { 'User-Agent': 'BARAOSINT-Intel/2.0' },
+        signal: AbortSignal.timeout(6000),
+      }).then((r) => (r.ok ? r.text() : '')),
     ]);
 
     const feodoList: any[] = feodoRes.status === 'fulfilled' && Array.isArray(feodoRes.value) ? feodoRes.value : [];
@@ -245,6 +300,12 @@ async function handleCyberPatrol(searchParams: URLSearchParams, res: ServerRespo
     const cisaData: any = cisaRes.status === 'fulfilled' ? cisaRes.value : { vulnerabilities: [] };
     const vulns: any[] = Array.isArray(cisaData?.vulnerabilities) ? cisaData.vulnerabilities : [];
     const sansList: any[] = sansRes.status === 'fulfilled' && Array.isArray(sansRes.value) ? sansRes.value : [];
+    const blocklistText: string =
+      blocklistRes.status === 'fulfilled' && typeof blocklistRes.value === 'string' ? blocklistRes.value : '';
+    const blocklistIps = blocklistText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((ip) => net.isIP(ip) && !isPrivateOrReservedIp(ip));
 
     const recentThreats: any[] = [];
 
@@ -290,16 +351,28 @@ async function handleCyberPatrol(searchParams: URLSearchParams, res: ServerRespo
       });
     }
 
+    const nowUtc = new Date().toISOString().slice(11, 19) + ' UTC';
     const attackLogs: any[] = [];
     for (const ipItem of sansList.slice(0, 10)) {
       attackLogs.push({
-        time: new Date().toISOString().slice(11, 19) + ' UTC',
+        time: nowUtc,
         sourceIp: ipItem.source || ipItem.ip || '-',
         reports: ipItem.reports || ipItem.count || 0,
         targets: ipItem.targets || 0,
         attack: 'Scanner / Bruteforce Sensor Hit',
         source: 'SANS DShield',
         action: 'DETECTED',
+      });
+    }
+    for (const ip of blocklistIps.slice(0, 6)) {
+      attackLogs.push({
+        time: nowUtc,
+        sourceIp: ip,
+        reports: 1,
+        targets: 'SSH / Web / Mail',
+        attack: 'Serangan Aktif 15 Menit Terakhir',
+        source: 'Blocklist.de Live',
+        action: 'ACTIVE ATTACK',
       });
     }
     for (const f of feodoList.slice(0, 5)) {
@@ -314,41 +387,114 @@ async function handleCyberPatrol(searchParams: URLSearchParams, res: ServerRespo
       });
     }
 
-    const mapNodes: any[] = [];
-    const topSansIps = sansList.slice(0, 8).map((s) => s.source || s.ip).filter((ip) => ip && net.isIP(ip));
-    const geoResults = await Promise.allSettled(
-      topSansIps.map((ip) =>
-        fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, { signal: AbortSignal.timeout(3000) }).then((r) =>
-          r.json()
-        )
-      )
+    // Resolve unique active OpenPhish hosts via live DNS to plot real phishing servers
+    const phishHostSet = new Set<string>();
+    for (const u of phishUrls.slice(0, 20)) {
+      try {
+        const h = normalizeHostname(new URL(u).hostname);
+        if (h) phishHostSet.add(h);
+      } catch {
+        // ignore
+      }
+      if (phishHostSet.size >= 6) break;
+    }
+
+    const phishResolved = await Promise.allSettled(
+      Array.from(phishHostSet).map(async (host) => {
+        const lookup = await Promise.race([
+          dns.lookup(host),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+        ]);
+        if (!lookup?.address || isPrivateOrReservedIp(lookup.address)) return null;
+        return { host, ip: lookup.address };
+      })
     );
 
-    for (const g of geoResults) {
-      if (g.status === 'fulfilled' && g.value && g.value.success !== false && typeof g.value.latitude === 'number') {
-        mapNodes.push({
-          ip: g.value.ip,
-          country: g.value.country_code || g.value.country,
-          city: g.value.city || g.value.country,
-          lat: g.value.latitude,
-          lon: g.value.longitude,
-          isp: g.value.connection?.isp || g.value.connection?.org || 'Unknown',
-          type: 'SANS Top Attacker',
-        });
+    const phishIpEntries: { ip: string; host: string }[] = [];
+    for (const r of phishResolved) {
+      if (r.status === 'fulfilled' && r.value) {
+        phishIpEntries.push(r.value);
       }
     }
 
-    for (const f of feodoList.slice(0, 6)) {
-      const c = COUNTRY_COORDS[f.country] || { lat: 38.9, lon: -97.0, name: f.country || 'Unknown' };
+    // Collect real threat IPs for batch live GeoIP (zero static coordinates)
+    const candidateIps: string[] = [];
+    for (const f of feodoList.slice(0, 8)) {
+      if (f.ip_address && net.isIP(f.ip_address)) candidateIps.push(f.ip_address);
+    }
+    for (const p of phishIpEntries) {
+      candidateIps.push(p.ip);
+    }
+    for (const s of sansList.slice(0, 12)) {
+      const ip = s.source || s.ip;
+      if (ip && net.isIP(ip)) candidateIps.push(ip);
+    }
+    for (const ip of blocklistIps.slice(0, 15)) {
+      candidateIps.push(ip);
+    }
+
+    const geoMap = await batchGeolocateIps(candidateIps);
+    const seenNodeIps = new Set<string>();
+    const mapNodes: any[] = [];
+
+    const pushNode = (
+      ip: string,
+      category: 'c2' | 'scanner' | 'phishing',
+      type: string,
+      source: string,
+      detail: string
+    ) => {
+      if (seenNodeIps.has(ip)) return;
+      const geo = geoMap.get(ip);
+      if (!geo) return;
+      seenNodeIps.add(ip);
       mapNodes.push({
-        ip: f.ip_address,
-        country: f.country || 'UNK',
-        city: f.as_name || c.name,
-        lat: c.lat,
-        lon: c.lon,
-        isp: f.as_name || 'C2 Host',
-        type: `${f.malware || 'C2'} Node`,
+        ip: geo.ip,
+        country: geo.countryCode,
+        countryName: geo.country,
+        city: geo.city,
+        lat: geo.lat,
+        lon: geo.lon,
+        isp: geo.isp,
+        asn: geo.asn,
+        type,
+        category,
+        source,
+        detail,
       });
+    };
+
+    for (const f of feodoList.slice(0, 8)) {
+      if (f.ip_address) {
+        pushNode(
+          f.ip_address,
+          'c2',
+          `${f.malware || 'Botnet'} C2`,
+          'FeodoTracker',
+          `Port ${f.port || '-'} • ${f.status === 'online' ? 'Online C2' : 'Aktif'}`
+        );
+      }
+    }
+
+    for (const p of phishIpEntries) {
+      pushNode(p.ip, 'phishing', 'Phishing Server', 'OpenPhish', `Domain: ${p.host}`);
+    }
+
+    for (const s of sansList.slice(0, 12)) {
+      const ip = s.source || s.ip;
+      if (ip) {
+        pushNode(
+          ip,
+          'scanner',
+          'SANS Top Attacker',
+          'SANS DShield',
+          `${Number(s.reports || 0).toLocaleString('id-ID')} laporan sensor`
+        );
+      }
+    }
+
+    for (const ip of blocklistIps.slice(0, 15)) {
+      pushNode(ip, 'scanner', 'Brute/Scanner Aktif', 'Blocklist.de', 'Terdeteksi 15 menit terakhir');
     }
 
     const monthBuckets = new Map<string, { vuln: number; ransomware: number }>();
@@ -378,6 +524,7 @@ async function handleCyberPatrol(searchParams: URLSearchParams, res: ServerRespo
         totalC2,
         totalSansReports,
         activeSensors: sansList.length,
+        blocklist15m: blocklistIps.length,
         cisaCatalogVersion: cisaData?.catalogVersion || '-',
       },
       recentThreats,
@@ -389,10 +536,11 @@ async function handleCyberPatrol(searchParams: URLSearchParams, res: ServerRespo
         openphish: phishUrls.length > 0,
         cisa: vulns.length > 0,
         sans: sansList.length > 0,
+        blocklist: blocklistIps.length > 0,
       },
     };
 
-    setCached('cyber_patrol', payload, 180_000);
+    setCached('cyber_patrol', payload, 25_000);
     return sendJson(res, 200, payload);
   } catch (err: any) {
     return sendJson(res, 502, { error: err?.message || 'Gagal memuat feed ancaman real-time' });

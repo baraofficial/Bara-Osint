@@ -22,6 +22,7 @@ interface CyberPatrolData {
     totalC2: number;
     totalSansReports: number;
     activeSensors: number;
+    blocklist15m?: number;
     cisaCatalogVersion: string;
   };
   recentThreats: {
@@ -45,11 +46,16 @@ interface CyberPatrolData {
   mapNodes: {
     ip: string;
     country: string;
+    countryName?: string;
     city: string;
     lat: number;
     lon: number;
     isp: string;
+    asn?: string;
     type: string;
+    category?: 'c2' | 'scanner' | 'phishing';
+    source?: string;
+    detail?: string;
   }[];
   trend: {
     month: string;
@@ -61,6 +67,7 @@ interface CyberPatrolData {
     openphish: boolean;
     cisa: boolean;
     sans: boolean;
+    blocklist?: boolean;
   };
 }
 
@@ -68,13 +75,14 @@ export const CyberPatrolPage: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState('Beranda');
   const [data, setData] = useState<CyberPatrolData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [autoSync, setAutoSync] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedThreatUrl, setSelectedThreatUrl] = useState<string | null>(null);
 
   const subTabs = ['Beranda', 'C2 & Malware', 'Phishing Feed', 'CISA KEV', 'Log Sensor'];
 
-  const fetchFeed = useCallback(async (force = false) => {
-    setLoading(true);
+  const fetchFeed = useCallback(async (force = false, silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const json = await fetchApiJson<CyberPatrolData>(
@@ -82,15 +90,25 @@ export const CyberPatrolPage: React.FC = () => {
       );
       setData(json);
     } catch (e: any) {
-      setError(e?.message || 'Koneksi ke feed intelijen terputus');
+      if (!silent) {
+        setError(e?.message || 'Koneksi ke feed intelijen terputus');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchFeed(false);
   }, [fetchFeed]);
+
+  useEffect(() => {
+    if (!autoSync) return;
+    const timer = setInterval(() => {
+      fetchFeed(true, true);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [autoSync, fetchFeed]);
 
   const filteredThreats = (data?.recentThreats || []).filter((t) => {
     if (activeSubTab === 'C2 & Malware') return t.type === 'C2 Server';
@@ -133,11 +151,22 @@ export const CyberPatrolPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-[#888888] mt-0.5">
-            Agregasi real-time dari abuse.ch FeodoTracker, OpenPhish, CISA KEV, dan SANS DShield
+            Agregasi real-time dari abuse.ch FeodoTracker, OpenPhish, CISA KEV, SANS DShield, dan Blocklist.de
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setAutoSync((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs border transition-colors cursor-pointer ${
+              autoSync
+                ? 'bg-[#7C3AED]/15 text-[#C4B5FD] border-[#7C3AED]/50'
+                : 'bg-[#161616] text-[#888888] border-[#262626]'
+            }`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${autoSync ? 'bg-emerald-400 animate-pulse' : 'bg-[#666666]'}`} />
+            <span>Auto 30s</span>
+          </button>
           <button
             onClick={() => fetchFeed(true)}
             disabled={loading}
@@ -346,9 +375,9 @@ export const CyberPatrolPage: React.FC = () => {
               </div>
             </div>
             <div className="p-2 rounded bg-[#0F0F0F] border border-[#262626]">
-              <div className="text-[10px] text-[#777777]">CISA KEV & SANS</div>
+              <div className="text-[10px] text-[#777777]">SANS & Blocklist 15m</div>
               <div className="text-sm font-bold font-mono text-emerald-400 mt-0.5">
-                {data?.sources.cisa ? 'TERHUBUNG' : 'OFFLINE'}
+                {data?.sources.sans || data?.sources.blocklist ? 'TERHUBUNG' : 'OFFLINE'}
               </div>
             </div>
           </div>

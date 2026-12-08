@@ -7,11 +7,16 @@ import { ZoomIn, ZoomOut, RotateCcw, Move } from 'lucide-react';
 export interface ThreatMapNode {
   ip: string;
   country: string;
+  countryName?: string;
   city: string;
   lat: number;
   lon: number;
   isp: string;
+  asn?: string;
   type: string;
+  category?: 'c2' | 'scanner' | 'phishing';
+  source?: string;
+  detail?: string;
 }
 
 interface WorldThreatMapProps {
@@ -24,8 +29,6 @@ const BASE_W = 1000;
 const BASE_H = 410;
 const BASE_MIN_Y = 28;
 const DEFAULT_CENTER = { x: 500, y: BASE_MIN_Y + BASE_H / 2 };
-const INDONESIA_LAT = -2.5;
-const INDONESIA_LON = 118.0;
 
 export function projectToSvg(lat: number, lon: number): { x: number; y: number } {
   const clampedLat = Math.max(-85, Math.min(85, lat));
@@ -67,7 +70,6 @@ function geometryToPath(geometry: any): string {
 function clampCenter(center: { x: number; y: number }, zoomLevel: number): { x: number; y: number } {
   const vw = BASE_W / zoomLevel;
   const vh = BASE_H / zoomLevel;
-  // Allow comfortable panning margin even at 1x zoom and edge centering when zoomed in
   const minX = vw * 0.3;
   const maxX = BASE_W - vw * 0.3;
   const minY = BASE_MIN_Y + vh * 0.3;
@@ -76,6 +78,12 @@ function clampCenter(center: { x: number; y: number }, zoomLevel: number): { x: 
     x: Math.max(minX, Math.min(maxX, center.x)),
     y: Math.max(minY, Math.min(maxY, center.y)),
   };
+}
+
+function getCategoryColor(category?: 'c2' | 'scanner' | 'phishing'): string {
+  if (category === 'c2') return '#A855F7';
+  if (category === 'phishing') return '#F59E0B';
+  return '#EF4444';
 }
 
 interface CountryShape {
@@ -126,8 +134,6 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
       .filter((c) => c.d.length > 0);
   }, []);
 
-  const idPt = useMemo(() => projectToSvg(INDONESIA_LAT, INDONESIA_LON), []);
-
   const graticules = useMemo(() => {
     const lats = [-30, 0, 30, 60];
     const lons = [-120, -60, 0, 60, 120];
@@ -158,7 +164,8 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
     };
   }, [zoom, focusCenter]);
 
-  const activeInfo = selectedNode || nodes[0] || null;
+  const activeInfo =
+    (selectedNode && nodes.find((n) => n.ip === selectedNode.ip)) || nodes[0] || null;
 
   const updateZoom = (nextZoomRaw: number) => {
     const nextZoom = Math.max(1, Math.min(5, Number(nextZoomRaw.toFixed(2))));
@@ -259,7 +266,7 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
   };
 
   return (
-    <div className="mt-3 relative h-[300px] sm:h-[320px] bg-[#0B0B0D] border border-[#262626] rounded-lg overflow-hidden flex flex-col justify-between select-none">
+    <div className="mt-3 relative h-[310px] sm:h-[330px] bg-[#0B0B0D] border border-[#262626] rounded-lg overflow-hidden flex flex-col justify-between select-none">
       {/* Top-Left Drag Hint */}
       <div className="absolute top-2.5 left-2.5 z-10 pointer-events-none flex items-center gap-1.5 bg-[#141416]/90 border border-[#262626] rounded px-2 py-1 text-[10px] font-mono text-[#999999]">
         <Move className="w-3 h-3 text-[#7C3AED]" />
@@ -312,7 +319,6 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
       >
-        {/* Ocean background */}
         <rect x="-400" y="-200" width={MAP_W + 800} height={MAP_H + 400} fill="#0B0B0D" />
 
         {/* Graticule grid lines */}
@@ -349,9 +355,9 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
             <path
               key={c.id}
               d={c.d}
-              fill={c.isIndonesia ? '#4C1D95' : '#1D1D22'}
+              fill={c.isIndonesia ? '#3B1D7A' : '#1D1D22'}
               stroke={c.isIndonesia ? '#7C3AED' : '#2E2E36'}
-              strokeWidth={c.isIndonesia ? '0.9' : '0.45'}
+              strokeWidth={c.isIndonesia ? '0.85' : '0.45'}
               strokeLinejoin="round"
             >
               <title>{c.name}</title>
@@ -359,17 +365,12 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
           ))}
         </g>
 
-        {/* Curved Threat Trajectory Arcs + Geolocated Attacker Nodes */}
+        {/* Real Geolocated Active Threat Nodes (Zero Dummy Arcs/Points) */}
         <g>
           {nodes.map((node, idx) => {
             const pt = projectToSvg(node.lat, node.lon);
-            const dx = idPt.x - pt.x;
-            const dy = idPt.y - pt.y;
-            const dist = Math.hypot(dx, dy);
-            const arcLift = Math.min(60, Math.max(12, dist * 0.2));
-            const cx = (pt.x + idPt.x) / 2;
-            const cy = Math.max(20, (pt.y + idPt.y) / 2 - arcLift);
-            const isSelected = selectedNode?.ip === node.ip;
+            const color = getCategoryColor(node.category);
+            const isSelected = activeInfo?.ip === node.ip;
 
             return (
               <g
@@ -380,56 +381,66 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
                   if (!isDragging) setSelectedNode(node);
                 }}
               >
-                <path
-                  d={`M ${pt.x.toFixed(1)} ${pt.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${idPt.x.toFixed(1)} ${idPt.y.toFixed(1)}`}
-                  fill="none"
-                  stroke={isSelected ? '#F87171' : '#EF4444'}
-                  strokeWidth={isSelected ? '1.3' : '0.85'}
-                  strokeDasharray="3 3"
-                  opacity={isSelected ? 0.85 : 0.4}
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={isSelected ? 9 / Math.sqrt(zoom) : 6 / Math.sqrt(zoom)}
+                  fill={color}
+                  opacity={isSelected ? 0.32 : 0.18}
                 />
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r={isSelected ? 9 : 6.5}
-                  fill="#EF4444"
-                  opacity={isSelected ? 0.3 : 0.18}
-                />
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={isSelected ? 4 : 2.8}
-                  fill="#EF4444"
+                  r={isSelected ? 4.2 / Math.sqrt(zoom) : 2.9 / Math.sqrt(zoom)}
+                  fill={color}
                   stroke={isSelected ? '#FFFFFF' : '#0B0B0D'}
-                  strokeWidth={isSelected ? '1' : '0.6'}
+                  strokeWidth={(isSelected ? 1.1 : 0.6) / Math.sqrt(zoom)}
                 />
-                <title>{`${node.ip} (${node.city}, ${node.country}) • ${node.type}`}</title>
+                <title>
+                  {`${node.ip} — ${node.city}, ${node.countryName || node.country} (${node.isp}) • ${node.type} [${node.source || 'Live'}]`}
+                </title>
               </g>
             );
           })}
         </g>
-
-        {/* Indonesia Reference Target Marker */}
-        <g>
-          <circle cx={idPt.x} cy={idPt.y} r="9" fill="#7C3AED" opacity="0.28" />
-          <circle cx={idPt.x} cy={idPt.y} r="3.8" fill="#7C3AED" stroke="#FFFFFF" strokeWidth="1.2" />
-          <title>Indonesia (Sensor Referensi)</title>
-        </g>
       </svg>
 
-      {/* Bottom Live Node Telemetry Bar */}
-      <div className="bg-[#121215]/95 border-t border-[#262626] px-2.5 py-1.5 text-[10px] font-mono text-[#AAAAAA] flex flex-wrap items-center justify-between gap-2">
+      {/* Bottom Live Node Telemetry & Category Legend */}
+      <div className="bg-[#121215]/95 border-t border-[#262626] px-2.5 py-1.5 text-[10px] font-mono text-[#AAAAAA] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
         {activeInfo ? (
-          <span className="truncate">
-            <span className="text-red-400 font-semibold">{activeInfo.ip}</span>{' '}
+          <div className="truncate">
+            <span
+              className="font-semibold"
+              style={{ color: getCategoryColor(activeInfo.category) }}
+            >
+              {activeInfo.ip}
+            </span>{' '}
+            <span className="text-[#CCCCCC]">
+              ({activeInfo.city}, {activeInfo.country})
+            </span>{' '}
             <span className="text-[#888888]">
-              ({activeInfo.city}, {activeInfo.country}) • {activeInfo.type}
+              • {activeInfo.isp} • {activeInfo.type}
+              {activeInfo.detail ? ` (${activeInfo.detail})` : ''}
             </span>
-          </span>
+          </div>
         ) : (
-          <span>Menunggu data GeoIP node...</span>
+          <span>Memuat koordinat GeoIP ancaman aktif...</span>
         )}
-        <span className="text-[#7C3AED] shrink-0">Natural Earth • GeoIP Live</span>
+
+        <div className="flex items-center gap-3 shrink-0 text-[10px]">
+          <span className="flex items-center gap-1 text-[#999999]">
+            <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+            Attacker
+          </span>
+          <span className="flex items-center gap-1 text-[#999999]">
+            <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
+            Phishing
+          </span>
+          <span className="flex items-center gap-1 text-[#999999]">
+            <span className="w-2 h-2 rounded-full bg-[#A855F7]" />
+            Botnet C2
+          </span>
+        </div>
       </div>
     </div>
   );
