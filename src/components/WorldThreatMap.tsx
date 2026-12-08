@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import countriesAtlas from 'world-atlas/countries-110m.json';
-import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, Move } from 'lucide-react';
 
 export interface ThreatMapNode {
   ip: string;
@@ -20,6 +20,10 @@ interface WorldThreatMapProps {
 
 const MAP_W = 1000;
 const MAP_H = 500;
+const BASE_W = 1000;
+const BASE_H = 410;
+const BASE_MIN_Y = 28;
+const DEFAULT_CENTER = { x: 500, y: BASE_MIN_Y + BASE_H / 2 };
 const INDONESIA_LAT = -2.5;
 const INDONESIA_LON = 118.0;
 
@@ -60,6 +64,20 @@ function geometryToPath(geometry: any): string {
   return '';
 }
 
+function clampCenter(center: { x: number; y: number }, zoomLevel: number): { x: number; y: number } {
+  const vw = BASE_W / zoomLevel;
+  const vh = BASE_H / zoomLevel;
+  // Allow comfortable panning margin even at 1x zoom and edge centering when zoomed in
+  const minX = vw * 0.3;
+  const maxX = BASE_W - vw * 0.3;
+  const minY = BASE_MIN_Y + vh * 0.3;
+  const maxY = BASE_MIN_Y + BASE_H - vh * 0.3;
+  return {
+    x: Math.max(minX, Math.min(maxX, center.x)),
+    y: Math.max(minY, Math.min(maxY, center.y)),
+  };
+}
+
 interface CountryShape {
   id: string;
   name: string;
@@ -70,7 +88,22 @@ interface CountryShape {
 export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
   const [selectedNode, setSelectedNode] = useState<ThreatMapNode | null>(null);
   const [zoom, setZoom] = useState<number>(1);
-  const [focusCenter, setFocusCenter] = useState<{ x: number; y: number }>({ x: 500, y: 235 });
+  const [focusCenter, setFocusCenter] = useState<{ x: number; y: number }>(DEFAULT_CENTER);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const dragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    center: { x: number; y: number };
+    moved: boolean;
+  } | null>(null);
+  const pinchStartRef = useRef<{
+    dist: number;
+    zoom: number;
+  } | null>(null);
+  const ignoreNextClickRef = useRef(false);
 
   const countries = useMemo<CountryShape[]>(() => {
     const topo = countriesAtlas as unknown as Topology<{
@@ -79,7 +112,7 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
     const fc = feature(topo, topo.objects.countries);
 
     return fc.features
-      .filter((f) => String(f.id) !== '010') // Exclude Antarctica for cleaner inhabited globe framing
+      .filter((f) => String(f.id) !== '010')
       .map((f, idx) => {
         const id = String(f.id ?? idx);
         const name = f.properties?.name || `Region ${id}`;
@@ -95,7 +128,6 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
 
   const idPt = useMemo(() => projectToSvg(INDONESIA_LAT, INDONESIA_LON), []);
 
-  // Latitude & longitude graticule lines for real cartographic reference
   const graticules = useMemo(() => {
     const lats = [-30, 0, 30, 60];
     const lons = [-120, -60, 0, 60, 120];
@@ -113,34 +145,132 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
     };
   }, []);
 
-  const viewBoxStr = useMemo(() => {
-    const baseW = 1000;
-    const baseH = 410;
-    const minY = 28;
-    const vw = baseW / zoom;
-    const vh = baseH / zoom;
-    const vx = Math.max(0, Math.min(baseW - vw, focusCenter.x - vw / 2));
-    const vy = Math.max(minY, Math.min(minY + baseH - vh, focusCenter.y - vh / 2));
-    return `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`;
+  const viewBox = useMemo(() => {
+    const vw = BASE_W / zoom;
+    const vh = BASE_H / zoom;
+    const clamped = clampCenter(focusCenter, zoom);
+    const vx = clamped.x - vw / 2;
+    const vy = clamped.y - vh / 2;
+    return {
+      vw,
+      vh,
+      str: `${vx.toFixed(2)} ${vy.toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`,
+    };
   }, [zoom, focusCenter]);
 
   const activeInfo = selectedNode || nodes[0] || null;
 
-  const handleSelectNode = (node: ThreatMapNode) => {
-    setSelectedNode(node);
-    const pt = projectToSvg(node.lat, node.lon);
-    if (zoom > 1) {
-      setFocusCenter({ x: pt.x, y: pt.y });
+  const updateZoom = (nextZoomRaw: number) => {
+    const nextZoom = Math.max(1, Math.min(5, Number(nextZoomRaw.toFixed(2))));
+    setZoom(nextZoom);
+    setFocusCenter((prev) => clampCenter(prev, nextZoom));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 1) {
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        center: clampCenter(focusCenter, zoom),
+        moved: false,
+      };
+      pinchStartRef.current = null;
+      setIsDragging(true);
+    } else if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values()) as { x: number; y: number }[];
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchStartRef.current = { dist: Math.max(dist, 1), zoom };
+      dragStartRef.current = null;
     }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 2 && pinchStartRef.current) {
+      const pts = Array.from(pointersRef.current.values()) as { x: number; y: number }[];
+      const newDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const nextZoom = pinchStartRef.current.zoom * (newDist / pinchStartRef.current.dist);
+      updateZoom(nextZoom);
+      return;
+    }
+
+    if (pointersRef.current.size === 1 && dragStartRef.current && svgRef.current) {
+      const dxPx = e.clientX - dragStartRef.current.clientX;
+      const dyPx = e.clientY - dragStartRef.current.clientY;
+      if (Math.hypot(dxPx, dyPx) > 4) {
+        dragStartRef.current.moved = true;
+      }
+
+      const rect = svgRef.current.getBoundingClientRect();
+      const scale = Math.min(rect.width / viewBox.vw, rect.height / viewBox.vh) || 1;
+      const dxSvg = dxPx / scale;
+      const dySvg = dyPx / scale;
+
+      setFocusCenter(
+        clampCenter(
+          {
+            x: dragStartRef.current.center.x - dxSvg,
+            y: dragStartRef.current.center.y - dySvg,
+          },
+          zoom
+        )
+      );
+    }
+  };
+
+  const handlePointerEnd = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragStartRef.current?.moved) {
+      ignoreNextClickRef.current = true;
+      setTimeout(() => {
+        ignoreNextClickRef.current = false;
+      }, 60);
+    }
+
+    pointersRef.current.delete(e.pointerId);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+
+    if (pointersRef.current.size === 1) {
+      const remaining = Array.from(pointersRef.current.values())[0] as { x: number; y: number };
+      dragStartRef.current = {
+        clientX: remaining.x,
+        clientY: remaining.y,
+        center: clampCenter(focusCenter, zoom),
+        moved: false,
+      };
+      pinchStartRef.current = null;
+    } else if (pointersRef.current.size === 0) {
+      dragStartRef.current = null;
+      pinchStartRef.current = null;
+      setIsDragging(false);
+    }
+  };
+
+  const handleSelectNode = (node: ThreatMapNode) => {
+    if (ignoreNextClickRef.current) return;
+    setSelectedNode(node);
   };
 
   return (
     <div className="mt-3 relative h-[300px] sm:h-[320px] bg-[#0B0B0D] border border-[#262626] rounded-lg overflow-hidden flex flex-col justify-between select-none">
-      {/* Map Zoom Controls */}
+      {/* Top-Left Drag Hint */}
+      <div className="absolute top-2.5 left-2.5 z-10 pointer-events-none flex items-center gap-1.5 bg-[#141416]/90 border border-[#262626] rounded px-2 py-1 text-[10px] font-mono text-[#999999]">
+        <Move className="w-3 h-3 text-[#7C3AED]" />
+        <span>Geser Peta • {zoom.toFixed(1)}x</span>
+      </div>
+
+      {/* Top-Right Map Zoom & Reset Controls */}
       <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 bg-[#141416]/95 border border-[#262626] rounded p-1">
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(3, Number((z + 0.5).toFixed(1))))}
+          onClick={() => updateZoom(zoom + 0.5)}
           title="Perbesar Peta"
           className="p-1 rounded text-[#A0A0A0] hover:text-white hover:bg-[#202024] transition-colors cursor-pointer"
         >
@@ -148,7 +278,7 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
         </button>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
+          onClick={() => updateZoom(zoom - 0.5)}
           title="Perkecil Peta"
           className="p-1 rounded text-[#A0A0A0] hover:text-white hover:bg-[#202024] transition-colors cursor-pointer"
         >
@@ -158,27 +288,34 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
           type="button"
           onClick={() => {
             setZoom(1);
-            setFocusCenter({ x: 500, y: 235 });
+            setFocusCenter(DEFAULT_CENTER);
             setSelectedNode(null);
           }}
-          title="Reset Peta"
+          title="Reset Posisi & Zoom"
           className="p-1 rounded text-[#A0A0A0] hover:text-white hover:bg-[#202024] transition-colors cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Real Natural Earth Vector World Map */}
+      {/* Real Natural Earth Vector World Map (Draggable & Pinch-Zoomable) */}
       <svg
-        className="w-full h-full flex-1"
-        viewBox={viewBoxStr}
+        ref={svgRef}
+        className={`w-full h-full flex-1 touch-none ${
+          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
+        viewBox={viewBox.str}
         preserveAspectRatio="xMidYMid meet"
         xmlns="http://www.w3.org/2000/svg"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
       >
         {/* Ocean background */}
-        <rect x="0" y="0" width={MAP_W} height={MAP_H} fill="#0B0B0D" />
+        <rect x="-400" y="-200" width={MAP_W + 800} height={MAP_H + 400} fill="#0B0B0D" />
 
-        {/* Graticule grid lines (Latitude & Longitude) */}
+        {/* Graticule grid lines */}
         <g>
           {graticules.horizontals.map((g) => (
             <line
@@ -239,7 +376,9 @@ export const WorldThreatMap: React.FC<WorldThreatMapProps> = ({ nodes }) => {
                 key={`${node.ip}-${idx}`}
                 className="cursor-pointer"
                 onClick={() => handleSelectNode(node)}
-                onMouseEnter={() => setSelectedNode(node)}
+                onMouseEnter={() => {
+                  if (!isDragging) setSelectedNode(node);
+                }}
               >
                 <path
                   d={`M ${pt.x.toFixed(1)} ${pt.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${idPt.x.toFixed(1)} ${idPt.y.toFixed(1)}`}
