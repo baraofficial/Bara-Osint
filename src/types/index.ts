@@ -7,6 +7,7 @@ export type MenuId =
   | 'osint-hub'
   // RECON
   | 'username'
+  | 'people-graph'
   | 'email'
   | 'domain'
   | 'ip-lookup'

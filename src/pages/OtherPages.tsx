@@ -185,6 +185,7 @@ export const OtherPages: React.FC<OtherPagesProps> = ({ type, onNavigate, onOpen
       { id: 'plat-nomor', title: 'Cek Plat Nomor', desc: 'Dekoder NRKB Polri, sub-seri wilayah & portal E-Samsat.', cat: 'INDONESIA' },
       { id: 'nomor-wa', title: 'Nomor WhatsApp', desc: 'Validasi prefix operator seluler RI, format E.164 & chat.', cat: 'INDONESIA' },
       { id: 'username', title: 'Username Recon', desc: 'Probe live 10 API publik (GitHub, GitLab, Roblox, dll.).', cat: 'RECON' },
+      { id: 'people-graph', title: 'People Search & Social Graph', desc: 'Pelacakan 10 platform paralel, profil GitHub & graph relasi interaktif.', cat: 'RECON' },
       { id: 'domain', title: 'Domain Intelligence', desc: 'DNS live, IANA RDAP WHOIS, sertifikat TLS & subdomain.', cat: 'RECON' },
       { id: 'ip-lookup', title: 'IP Lookup', desc: 'Geolokasi real-time, ASN, ISP & Reverse DNS PTR.', cat: 'RECON' },
       { id: 'email', title: 'Email Recon', desc: 'Validasi MX/SPF/DMARC, disposable check & Gravatar.', cat: 'RECON' },

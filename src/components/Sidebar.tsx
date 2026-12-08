@@ -6,6 +6,7 @@ import {
   Home,
   LayoutGrid,
   Search,
+  Share2,
   Mail,
   Globe,
   MapPin,
@@ -52,6 +53,7 @@ const MENU_CATEGORIES: MenuCategory[] = [
     category: 'RECON',
     items: [
       { id: 'username', label: 'Username', iconName: 'Search' },
+      { id: 'people-graph', label: 'People Search & Graph', iconName: 'Share2' },
       { id: 'email', label: 'Email', iconName: 'Mail' },
       { id: 'domain', label: 'Domain', iconName: 'Globe' },
       { id: 'ip-lookup', label: 'IP lookup', iconName: 'MapPin' },
@@ -126,6 +128,7 @@ const renderIcon = (name: string, isActive: boolean, isDanger?: boolean) => {
     case 'Home': return <Home {...props} />;
     case 'LayoutGrid': return <LayoutGrid {...props} />;
     case 'Search': return <Search {...props} />;
+    case 'Share2': return <Share2 {...props} />;
     case 'Mail': return <Mail {...props} />;
     case 'Globe': return <Globe {...props} />;
     case 'MapPin': return <MapPin {...props} />;

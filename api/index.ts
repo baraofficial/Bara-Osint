@@ -1549,6 +1549,269 @@ async function handleSecurityLab(searchParams: URLSearchParams, res: ServerRespo
   }
 }
 
+function sanitizeSafeWebUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProto);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function handlePeopleGraph(searchParams: URLSearchParams, res: ServerResponse) {
+  try {
+    const username = String(searchParams.get('target') || '').trim();
+    if (!username || !/^[a-zA-Z0-9_.-]{1,40}$/.test(username)) {
+      return sendJson(res, 400, {
+        error: 'Username hanya boleh berisi huruf, angka, titik, garis bawah, atau strip (maks 40 karakter)',
+      });
+    }
+
+    const u = encodeURIComponent(username);
+    const headers = { 'User-Agent': 'BARAOSINT-Intel/2.0' };
+
+    let githubProfile: any = null;
+    let gitlabProfile: any = null;
+    let devtoProfile: any = null;
+
+    const checks = [
+      (async () => {
+        try {
+          const r = await fetch(`https://api.github.com/users/${u}`, { headers, signal: AbortSignal.timeout(5500) });
+          if (!r.ok) {
+            return { name: 'GitHub', url: `https://github.com/${u}`, found: false, details: `Tidak ditemukan (HTTP ${r.status})` };
+          }
+          const d: any = await r.json();
+          githubProfile = {
+            login: d.login || username,
+            name: d.name || d.login || username,
+            avatarUrl: sanitizeSafeWebUrl(d.avatar_url),
+            bio: d.bio || null,
+            location: d.location || null,
+            followers: Number(d.followers ?? 0),
+            following: Number(d.following ?? 0),
+            publicRepos: Number(d.public_repos ?? 0),
+            blog: sanitizeSafeWebUrl(d.blog),
+            company: d.company || null,
+            twitterUsername: d.twitter_username || null,
+            createdAt: d.created_at || null,
+            htmlUrl: sanitizeSafeWebUrl(d.html_url) || `https://github.com/${u}`,
+          };
+          return {
+            name: 'GitHub',
+            url: githubProfile.htmlUrl,
+            found: true,
+            details: `${githubProfile.publicRepos} repo • ${githubProfile.followers} followers`,
+            avatar: githubProfile.avatarUrl,
+          };
+        } catch {
+          return { name: 'GitHub', url: `https://github.com/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://gitlab.com/api/v4/users?username=${u}`, { headers, signal: AbortSignal.timeout(5500) });
+          if (!r.ok) return { name: 'GitLab', url: `https://gitlab.com/${u}`, found: false, details: `HTTP ${r.status}` };
+          const d: any = await r.json();
+          if (!Array.isArray(d) || d.length === 0) {
+            return { name: 'GitLab', url: `https://gitlab.com/${u}`, found: false, details: 'Tidak ditemukan' };
+          }
+          gitlabProfile = {
+            name: d[0].name || username,
+            avatarUrl: sanitizeSafeWebUrl(d[0].avatar_url),
+            webUrl: sanitizeSafeWebUrl(d[0].web_url) || `https://gitlab.com/${u}`,
+            state: d[0].state || 'active',
+          };
+          return {
+            name: 'GitLab',
+            url: gitlabProfile.webUrl,
+            found: true,
+            details: `Nama: ${gitlabProfile.name} • Status: ${gitlabProfile.state}`,
+            avatar: gitlabProfile.avatarUrl,
+          };
+        } catch {
+          return { name: 'GitLab', url: `https://gitlab.com/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://dev.to/api/users/by_username?url=${u}`, { headers, signal: AbortSignal.timeout(5500) });
+          if (!r.ok) return { name: 'Dev.to', url: `https://dev.to/${u}`, found: false, details: 'Tidak ditemukan' };
+          const d: any = await r.json();
+          devtoProfile = {
+            name: d.name || username,
+            bio: d.summary || null,
+            location: d.location || null,
+            blog: sanitizeSafeWebUrl(d.website_url),
+            avatarUrl: sanitizeSafeWebUrl(d.profile_image),
+            joinedAt: d.joined_at || null,
+          };
+          return {
+            name: 'Dev.to',
+            url: `https://dev.to/${encodeURIComponent(d.username || username)}`,
+            found: true,
+            details: `${devtoProfile.name} • Bergabung ${d.joined_at || '-'}`,
+            avatar: devtoProfile.avatarUrl,
+          };
+        } catch {
+          return { name: 'Dev.to', url: `https://dev.to/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://hacker-news.firebaseio.com/v0/user/${u}.json`, { signal: AbortSignal.timeout(5500) });
+          const d: any = r.ok ? await r.json() : null;
+          if (!d || !d.id) {
+            return { name: 'HackerNews', url: `https://news.ycombinator.com/user?id=${u}`, found: false, details: 'Tidak ditemukan' };
+          }
+          return {
+            name: 'HackerNews',
+            url: `https://news.ycombinator.com/user?id=${encodeURIComponent(d.id)}`,
+            found: true,
+            details: `Karma: ${d.karma ?? 0} • Submissions: ${d.submitted?.length ?? 0}`,
+          };
+        } catch {
+          return { name: 'HackerNews', url: `https://news.ycombinator.com/user?id=${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://keybase.io/_/api/1.0/user/lookup.json?usernames=${u}`, { headers, signal: AbortSignal.timeout(5500) });
+          const d: any = r.ok ? await r.json() : null;
+          const user = d?.them?.[0];
+          if (!user) return { name: 'Keybase', url: `https://keybase.io/${u}`, found: false, details: 'Tidak ditemukan' };
+          return {
+            name: 'Keybase',
+            url: `https://keybase.io/${u}`,
+            found: true,
+            details: `Nama: ${user.profile?.full_name || username}`,
+            avatar: sanitizeSafeWebUrl(user.pictures?.primary?.url),
+          };
+        } catch {
+          return { name: 'Keybase', url: `https://keybase.io/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://hub.docker.com/v2/users/${u}/`, { headers, signal: AbortSignal.timeout(5500) });
+          if (!r.ok) return { name: 'Docker Hub', url: `https://hub.docker.com/u/${u}`, found: false, details: 'Tidak ditemukan' };
+          const d: any = await r.json();
+          return {
+            name: 'Docker Hub',
+            url: `https://hub.docker.com/u/${u}`,
+            found: true,
+            details: `Tipe: ${d.type || 'User'} • Bergabung: ${(d.date_joined || '').slice(0, 10)}`,
+          };
+        } catch {
+          return { name: 'Docker Hub', url: `https://hub.docker.com/u/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://api.chess.com/pub/player/${u}`, { headers, signal: AbortSignal.timeout(5500) });
+          if (!r.ok) return { name: 'Chess.com', url: `https://www.chess.com/member/${u}`, found: false, details: 'Tidak ditemukan' };
+          const d: any = await r.json();
+          return {
+            name: 'Chess.com',
+            url: sanitizeSafeWebUrl(d.url) || `https://www.chess.com/member/${u}`,
+            found: true,
+            details: `Status: ${d.status || 'basic'} • Followers: ${d.followers ?? 0}`,
+            avatar: sanitizeSafeWebUrl(d.avatar),
+          };
+        } catch {
+          return { name: 'Chess.com', url: `https://www.chess.com/member/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://lichess.org/api/user/${u}`, { headers, signal: AbortSignal.timeout(5500) });
+          if (!r.ok) return { name: 'Lichess', url: `https://lichess.org/@/${u}`, found: false, details: 'Tidak ditemukan' };
+          const d: any = await r.json();
+          return {
+            name: 'Lichess',
+            url: sanitizeSafeWebUrl(d.url) || `https://lichess.org/@/${u}`,
+            found: true,
+            details: `Games: ${d.count?.all ?? 0} • Rapid: ${d.perfs?.rapid?.rating ?? '-'}`,
+          };
+        } catch {
+          return { name: 'Lichess', url: `https://lichess.org/@/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://api.mojang.com/users/profiles/minecraft/${u}`, { headers, signal: AbortSignal.timeout(5500) });
+          if (!r.ok) return { name: 'Minecraft (Mojang)', url: `https://namemc.com/profile/${u}`, found: false, details: 'Tidak ditemukan' };
+          const d: any = await r.json();
+          return {
+            name: 'Minecraft (Mojang)',
+            url: `https://namemc.com/profile/${encodeURIComponent(d.id)}`,
+            found: true,
+            details: `UUID: ${d.id}`,
+          };
+        } catch {
+          return { name: 'Minecraft (Mojang)', url: `https://namemc.com/profile/${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch('https://users.roblox.com/v1/usernames/users', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify({ usernames: [username], excludeBannedUsers: false }),
+            signal: AbortSignal.timeout(5500),
+          });
+          const d: any = r.ok ? await r.json() : null;
+          const user = d?.data?.[0];
+          if (!user) return { name: 'Roblox', url: `https://www.roblox.com/search/users?keyword=${u}`, found: false, details: 'Tidak ditemukan' };
+          return {
+            name: 'Roblox',
+            url: `https://www.roblox.com/users/${encodeURIComponent(String(user.id))}/profile`,
+            found: true,
+            details: `ID: ${user.id} • Display: ${user.displayName}`,
+          };
+        } catch {
+          return { name: 'Roblox', url: `https://www.roblox.com/search/users?keyword=${u}`, found: false, details: 'Timeout / gagal terhubung' };
+        }
+      })(),
+    ];
+
+    const platforms = await Promise.all(checks);
+
+    const profile = {
+      username,
+      name: githubProfile?.name || gitlabProfile?.name || devtoProfile?.name || username,
+      avatarUrl: githubProfile?.avatarUrl || gitlabProfile?.avatarUrl || devtoProfile?.avatarUrl || null,
+      bio: githubProfile?.bio || devtoProfile?.bio || null,
+      location: githubProfile?.location || devtoProfile?.location || null,
+      followers: githubProfile ? githubProfile.followers : null,
+      following: githubProfile ? githubProfile.following : null,
+      publicRepos: githubProfile ? githubProfile.publicRepos : null,
+      blog: githubProfile?.blog || devtoProfile?.blog || null,
+      company: githubProfile?.company || null,
+      createdAt: githubProfile?.createdAt || devtoProfile?.joinedAt || null,
+      githubFound: Boolean(githubProfile),
+      gitlabFound: Boolean(gitlabProfile),
+      githubUrl: githubProfile?.htmlUrl || null,
+    };
+
+    return sendJson(res, 200, {
+      username,
+      searchedAt: new Date().toISOString(),
+      profile,
+      foundCount: platforms.filter((p) => p.found).length,
+      totalChecked: platforms.length,
+      platforms,
+    });
+  } catch (err: any) {
+    return sendJson(res, 502, { error: err?.message || 'Gagal melakukan People Search & Social Graph' });
+  }
+}
+
 // --- Unified Request Dispatcher (Vercel Serverless + Local Express) ---
 
 export async function handleOsintRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1603,6 +1866,9 @@ export async function handleOsintRequest(req: IncomingMessage, res: ServerRespon
         return;
       case '/api/osint/username':
         await handleUsername(parsed.searchParams, res);
+        return;
+      case '/api/osint/people-graph':
+        await handlePeopleGraph(parsed.searchParams, res);
         return;
       case '/api/osint/game':
         await handleGame(parsed.searchParams, res);

@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BARAOSINT — People Search & Social Graph</title>
+  <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+  <style>
+    :root {
+      --bg-main: #0A0A0A;
+      --bg-card: #161616;
+      --bg-input: #0E0E0E;
+      --border: #262626;
+      --accent-purple: #7C3AED;
+      --accent-cyan: #22D3EE;
+      --accent-green: #10B981;
+      --accent-blue: #3B82F6;
+      --accent-red: #EF4444;
+      --text-main: #E5E5E5;
+      --text-muted: #888888;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg-main);
+      color: var(--text-main);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    .header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 10px;
+      font-family: ui-monospace, monospace;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: #161616;
+      color: var(--accent-cyan);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      margin-left: 8px;
+    }
+    h1 { font-size: 20px; font-weight: 700; color: #FFFFFF; display: flex; align-items: center; flex-wrap: wrap; }
+    .subtitle { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .search-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .search-input {
+      flex: 1;
+      min-width: 220px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      color: #FFFFFF;
+      font-family: ui-monospace, monospace;
+      font-size: 14px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent-purple); }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: opacity 0.15s, background 0.15s;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent-purple); color: #FFFFFF; }
+    .btn-primary:hover:not(:disabled) { background: #6D28D9; }
+    .btn-cyan { background: #111111; color: var(--accent-cyan); border: 1px solid rgba(34, 211, 238, 0.45); }
+    .btn-cyan:hover { background: #1E1E1E; }
+    .btn-dark { background: #111111; color: #CCCCCC; border: 1px solid var(--border); padding: 6px 10px; font-size: 11px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr; gap: 20px; }
+    @media (min-width: 960px) { .grid-2 { grid-template-columns: 5fr 7fr; } }
+    .profile-top { display: flex; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+    .avatar {
+      width: 68px; height: 68px; border-radius: 12px; object-fit: cover;
+      border: 1px solid rgba(124, 58, 237, 0.6); background: #0F0F0F; flex-shrink: 0;
+    }
+    .avatar-fallback {
+      width: 68px; height: 68px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+      background: #201638; border: 1px solid rgba(124, 58, 237, 0.6); color: #A78BFA;
+      font-weight: 700; font-size: 20px; text-transform: uppercase; flex-shrink: 0;
+    }
+    .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+    .meta-box { background: #111111; border: 1px solid #242424; border-radius: 8px; padding: 10px; }
+    .meta-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
+    .meta-val { font-size: 12px; color: #FFFFFF; font-weight: 600; margin-top: 3px; word-break: break-word; }
+    .platform-list { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; max-height: 270px; overflow-y: auto; }
+    .platform-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 8px 10px; border-radius: 8px; border: 1px solid #222222; background: #111111; font-size: 12px;
+    }
+    .platform-item.found { border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.06); }
+    .graph-box {
+      height: 410px; background: #0B0B0D; border: 1px solid var(--border);
+      border-radius: 10px; position: relative; overflow: hidden; margin-top: 12px;
+    }
+    #networkCanvas { width: 100%; height: 100%; }
+    .legend {
+      position: absolute; top: 10px; left: 10px; background: rgba(18, 18, 21, 0.92);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px;
+      font-size: 10px; font-family: ui-monospace, monospace; display: flex; gap: 12px; flex-wrap: wrap; pointer-events: none;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; margin-right: 4px; }
+    .detail-bar {
+      margin-top: 12px; background: #0F0F0F; border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .actions-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    a { color: var(--accent-cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .hidden { display: none; }
+    .status-msg { font-size: 12px; color: var(--accent-green); }
+    .error-box { background: rgba(127, 29, 29, 0.25); border: 1px solid rgba(153, 27, 27, 0.6); color: #FCA5A5; padding: 12px; border-radius: 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>People Search &amp; Social Graph <span class="badge">BARAOSINT • VIS-NETWORK</span></h1>
+        <p class="subtitle">Pelacakan paralel 10 platform publik, profil GitHub/GitLab, dan visualisasi relasi interaktif.</p>
+      </div>
+      <a href="/" class="btn btn-dark">Kembali ke BARAOSINT</a>
+    </div>
+
+    <div class="card">
+      <div class="search-row">
+        <input id="usernameInput" class="search-input" type="text" placeholder="bara.reseller" />
+        <button id="trackBtn" class="btn btn-primary" type="button">Lacak</button>
+      </div>
+    </div>
+
+    <div id="errorBox" class="error-box hidden"></div>
+
+    <div id="resultsWrap" class="hidden" style="display:flex; flex-direction:column; gap:16px;">
+      <div class="grid-2">
+        <!-- Kolom Kiri: Kartu Profil -->
+        <div class="card">
+          <div id="profileTop" class="profile-top"></div>
+          <div id="metaGrid" class="meta-grid"></div>
+          <div id="platformList" class="platform-list"></div>
+        </div>
+
+        <!-- Kolom Kanan: Social Graph -->
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong style="font-size:14px; color:#fff;">Visualisasi Social Graph</strong>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-dark" onclick="zoomGraph(1.25)">Zoom +</button>
+              <button type="button" class="btn btn-dark" onclick="zoomGraph(0.8)">Zoom -</button>
+              <button type="button" class="btn btn-dark" onclick="fitGraph()">Reset</button>
+            </div>
+          </div>
+
+          <div class="graph-box">
+            <div id="networkCanvas"></div>
+            <div class="legend">
+              <span><i class="dot" style="background:#EF4444"></i>Target</span>
+              <span><i class="dot" style="background:#10B981"></i>Akun</span>
+              <span><i class="dot" style="background:#3B82F6"></i>Lokasi</span>
+              <span><i class="dot" style="background:#06B6D4"></i>Website</span>
+            </div>
+          </div>
+
+          <div id="nodeDetailBar" class="detail-bar">
+            <span style="color:#888888;">Klik node pada graph untuk melihat detail.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card actions-bar">
+        <div id="caseStatus" class="status-msg" style="color:#888888;">Simpan investigasi ke Case browser atau ekspor ke JSON.</div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button id="saveCaseBtn" class="btn btn-primary" type="button">Simpan ke Case</button>
+          <button id="exportJsonBtn" class="btn btn-cyan" type="button">Export JSON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentResult = null;
+    let currentNetwork = null;
+
+    function safeHttpUrl(raw) {
+      if (typeof raw !== 'string' || !raw.trim()) return null;
+      const val = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : 'https://' + raw.trim();
+      try {
+        const u = new URL(val);
+        return (u.protocol === 'http:' || u.protocol === 'https:') ? u.toString() : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function fallbackClientTrack(username) {
+      const u = encodeURIComponent(username);
+      let gh = null;
+      let gl = null;
+
+      const tasks = [
+        (async () => {
+          try {
+            const r = await fetch('https://api.github.com/users/' + u);
+            if (!r.ok) return { name: 'GitHub', url: 'https://github.com/' + u, found: false, details: 'Tidak ditemukan' };
+            const d = await r.json();
+            gh = d;
+            return { name: 'GitHub', url: d.html_url, found: true, details: (d.public_repos || 0) + ' repo • ' + (d.followers || 0) + ' followers' };
+          } catch { return { name: 'GitHub', url: 'https://github.com/' + u, found: false, details: 'Gagal terhubung' }; }
+        })(),
+        (async () => {
+          try {
+            const r = await fetch('https://gitlab.com/api/v4/users?username=' + u);
+            const d = r.ok ? await r.json() : [];
+            if (!Array.isArray(d) || !d.length) return { name: 'GitLab', url: 'https://gitlab.com/' + u, found: false, details: 'Tidak ditemukan' };
+            gl = d[0];
+            return { name: 'GitLab', url: d[0].web_url, found: true, details: 'Nama: ' + (d[0].name || username) };
+          } catch { return { name: 'GitLab', url: 'https://gitlab.com/' + u, found: false, details: 'Gagal terhubung' }; }
+        })(),
+        (async () => {
+          try {
+            const r = await fetch('https://hacker-news.firebaseio.com/v0/user/' + u + '.json');
+            const d = r.ok ? await r.json() : null;
+            if (!d || !d.id) return { name: 'HackerNews', url: 'https://news.ycombinator.com/user?id=' + u, found: false, details: 'Tidak ditemukan' };
+            return { name: 'HackerNews', url: 'https://news.ycombinator.com/user?id=' + u, found: true, details: 'Karma: ' + (d.karma || 0) };
+          } catch { return { name: 'HackerNews', url: 'https://news.ycombinator.com/user?id=' + u, found: false, details: 'Gagal terhubung' }; }
+        })(),
+        (async () => {
+          try {
+            const r = await fetch('https://api.chess.com/pub/player/' + u);
+            if (!r.ok) return { name: 'Chess.com', url: 'https://www.chess.com/member/' + u, found: false, details: 'Tidak ditemukan' };
+            const d = await r.json();
+            return { name: 'Chess.com', url: d.url, found: true, details: 'Status: ' + (d.status || 'basic') };
+          } catch { return { name: 'Chess.com', url: 'https://www.chess.com/member/' + u, found: false, details: 'Gagal terhubung' }; }
+        })(),
+        (async () => {
+          try {
+            const r = await fetch('https://lichess.org/api/user/' + u);
+            if (!r.ok) return { name: 'Lichess', url: 'https://lichess.org/@/' + u, found: false, details: 'Tidak ditemukan' };
+            const d = await r.json();
+            return { name: 'Lichess', url: d.url || 'https://lichess.org/@/' + u, found: true, details: 'Games: ' + (d.count?.all || 0) };
+          } catch { return { name: 'Lichess', url: 'https://lichess.org/@/' + u, found: false, details: 'Gagal terhubung' }; }
+        })(),
+      ];
+
+      const platforms = await Promise.all(tasks);
+      return {
+        username,
+        searchedAt: new Date().toISOString(),
+        profile: {
+          username,
+          name: gh?.name || gl?.name || username,
+          avatarUrl: safeHttpUrl(gh?.avatar_url || gl?.avatar_url),
+          bio: gh?.bio || null,
+          location: gh?.location || null,
+          followers: gh ? gh.followers : null,
+          publicRepos: gh ? gh.public_repos : null,
+          blog: safeHttpUrl(gh?.blog),
+          createdAt: gh?.created_at || null,
+          githubUrl: safeHttpUrl(gh?.html_url),
+        },
+        foundCount: platforms.filter(p => p.found).length,
+        totalChecked: platforms.length,
+        platforms,
+      };
+    }
+
+    async function runTrack() {
+      const input = document.getElementById('usernameInput');
+      const btn = document.getElementById('trackBtn');
+      const errBox = document.getElementById('errorBox');
+      const resultsWrap = document.getElementById('resultsWrap');
+      const username = input.value.trim();
+      if (!username) return;
+
+      btn.disabled = true;
+      btn.textContent = 'Melacak...';
+      errBox.classList.add('hidden');
+
+      try {
+        let data = null;
+        if (location.protocol === 'http:' || location.protocol === 'https:') {
+          const r = await fetch('/api/osint/people-graph?target=' + encodeURIComponent(username));
+          if (r.ok) data = await r.json();
+        }
+        if (!data) {
+          data = await fallbackClientTrack(username);
+        }
+        currentResult = data;
+        renderResults(data);
+        resultsWrap.classList.remove('hidden');
+      } catch (e) {
+        errBox.textContent = e?.message || 'Gagal melacak target';
+        errBox.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Lacak';
+      }
+    }
+
+    function renderResults(data) {
+      const p = data.profile;
+      const avatarHtml = p.avatarUrl
+        ? `<img src="${esc(p.avatarUrl)}" alt="${esc(p.name)}" class="avatar" />`
+        : `<div class="avatar-fallback">${esc(data.username.slice(0, 2))}</div>`;
+
+      document.getElementById('profileTop').innerHTML = `
+        ${avatarHtml}
+        <div style="min-width:0; flex:1;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong style="font-size:16px; color:#fff;">${esc(p.name)}</strong>
+            <span class="badge">${data.foundCount}/${data.totalChecked} AKUN</span>
+          </div>
+          <div style="font-size:12px; color:#22D3EE; font-family:ui-monospace, monospace;">@${esc(data.username)}</div>
+          <p style="font-size:12px; color:#AAAAAA; margin-top:6px;">${esc(p.bio || 'Bio tidak tersedia pada profil publik.')}</p>
+        </div>
+      `;
+
+      const blogLink = safeHttpUrl(p.blog);
+      const createdFmt = p.createdAt ? new Date(p.createdAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+      document.getElementById('metaGrid').innerHTML = `
+        <div class="meta-box"><div class="meta-label">Lokasi</div><div class="meta-val">${esc(p.location || 'Tidak dicantumkan')}</div></div>
+        <div class="meta-box"><div class="meta-label">Followers</div><div class="meta-val">${p.followers !== null ? p.followers.toLocaleString('id-ID') : '—'}</div></div>
+        <div class="meta-box"><div class="meta-label">Blog / Website</div><div class="meta-val">${blogLink ? `<a href="${esc(blogLink)}" target="_blank" rel="noopener noreferrer">${esc(blogLink.replace(/^https?:\/\//, ''))}</a>` : 'Tidak ada'}</div></div>
+        <div class="meta-box"><div class="meta-label">Akun Dibuat</div><div class="meta-val">${esc(createdFmt)}</div></div>
+      `;
+
+      document.getElementById('platformList').innerHTML = data.platforms.map((item) => {
+        const href = safeHttpUrl(item.url);
+        return `
+          <div class="platform-item ${item.found ? 'found' : ''}">
+            <div style="min-width:0;">
+              <div style="font-weight:600; color:${item.found ? '#10B981' : '#777777'};">${item.found ? '✓' : '✕'} ${esc(item.name)}</div>
+              <div style="font-size:10px; color:#888888;">${esc(item.details)}</div>
+            </div>
+            ${item.found && href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">Buka ↗</a>` : '<span style="color:#555555; font-size:10px;">N/A</span>'}
+          </div>
+        `;
+      }).join('');
+
+      renderGraph(data);
+    }
+
+    function renderGraph(data) {
+      if (currentNetwork) {
+        currentNetwork.destroy();
+        currentNetwork = null;
+      }
+      if (!window.vis || !window.vis.Network) return;
+
+      const meta = new Map();
+      const nodes = [{
+        id: 'target', label: data.username, shape: 'dot', size: 28,
+        color: { background: '#EF4444', border: '#FCA5A5' },
+        font: { color: '#FFFFFF', size: 14, bold: true },
+      }];
+      meta.set('target', { kind: 'Target Utama', label: data.username, detail: data.profile.name, url: data.profile.githubUrl });
+      const edges = [];
+
+      data.platforms.filter(p => p.found).forEach(p => {
+        const id = 'plat-' + p.name;
+        nodes.push({
+          id, label: p.name, shape: 'dot', size: 18,
+          color: { background: '#10B981', border: '#6EE7B7' },
+          font: { color: '#E5E5E5', size: 12 },
+        });
+        edges.push({
+          from: 'target', to: id, label: 'punya akun',
+          color: { color: '#3F3F46' }, font: { color: '#9CA3AF', size: 10, strokeWidth: 0 },
+          arrows: { to: { enabled: true, scaleFactor: 0.55 } },
+        });
+        meta.set(id, { kind: 'Akun Ditemukan', label: p.name, detail: p.details, url: p.url });
+      });
+
+      if (data.profile.location) {
+        nodes.push({
+          id: 'loc', label: data.profile.location, shape: 'diamond', size: 19,
+          color: { background: '#3B82F6', border: '#93C5FD' },
+          font: { color: '#DBEAFE', size: 12 },
+        });
+        edges.push({
+          from: 'target', to: 'loc', label: 'lokasi di', dashes: true,
+          color: { color: '#3B82F6' }, font: { color: '#93C5FD', size: 10, strokeWidth: 0 },
+          arrows: { to: { enabled: true, scaleFactor: 0.55 } },
+        });
+        meta.set('loc', { kind: 'Lokasi', label: data.profile.location, detail: 'Lokasi publik target' });
+      }
+
+      if (data.profile.blog) {
+        let host = data.profile.blog;
+        try { host = new URL(data.profile.blog).hostname; } catch {}
+        nodes.push({
+          id: 'web', label: host, shape: 'square', size: 16,
+          color: { background: '#06B6D4', border: '#67E8F9' },
+          font: { color: '#CFFAFE', size: 12 },
+        });
+        edges.push({
+          from: 'target', to: 'web', label: 'website', dashes: true,
+          color: { color: '#06B6D4' }, font: { color: '#67E8F9', size: 10, strokeWidth: 0 },
+          arrows: { to: { enabled: true, scaleFactor: 0.55 } },
+        });
+        meta.set('web', { kind: 'Website / Blog', label: host, detail: data.profile.blog, url: data.profile.blog });
+      }
+
+      const net = new window.vis.Network(
+        document.getElementById('networkCanvas'),
+        { nodes, edges },
+        {
+          physics: { barnesHut: { gravitationalConstant: -3600, springLength: 135 } },
+          interaction: { dragNodes: true, dragView: true, zoomView: true, hover: true },
+        }
+      );
+
+      net.on('click', (params) => {
+        if (!params.nodes || !params.nodes.length) return;
+        const m = meta.get(String(params.nodes[0]));
+        if (!m) return;
+        const url = safeHttpUrl(m.url);
+        document.getElementById('nodeDetailBar').innerHTML = `
+          <div><strong>${esc(m.kind)}: ${esc(m.label)}</strong><div style="font-size:11px; color:#888888;">${esc(m.detail)}</div></div>
+          ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Buka Tautan ↗</a>` : ''}
+        `;
+      });
+
+      currentNetwork = net;
+    }
+
+    function zoomGraph(factor) {
+      if (!currentNetwork) return;
+      currentNetwork.moveTo({ scale: currentNetwork.getScale() * factor });
+    }
+    function fitGraph() {
+      if (currentNetwork) currentNetwork.fit({ animation: true });
+    }
+
+    document.getElementById('trackBtn').addEventListener('click', runTrack);
+    document.getElementById('usernameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runTrack(); });
+
+    document.getElementById('saveCaseBtn').addEventListener('click', () => {
+      if (!currentResult) return;
+      const existing = JSON.parse(localStorage.getItem('baraosint_people_cases') || '[]');
+      const updated = [{
+        id: Date.now(), username: currentResult.username, name: currentResult.profile.name,
+        foundCount: currentResult.foundCount, totalChecked: currentResult.totalChecked,
+        location: currentResult.profile.location, blog: currentResult.profile.blog,
+        savedAt: new Date().toLocaleString('id-ID'), snapshot: currentResult
+      }, ...existing.filter(c => c.username !== currentResult.username)].slice(0, 20);
+      localStorage.setItem('baraosint_people_cases', JSON.stringify(updated));
+      const el = document.getElementById('caseStatus');
+      el.style.color = '#10B981';
+      el.textContent = 'Case "' + currentResult.username + '" tersimpan (' + updated.length + ' total case).';
+    });
+
+    document.getElementById('exportJsonBtn').addEventListener('click', () => {
+      if (!currentResult) return;
+      const blob = new Blob([JSON.stringify(currentResult, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'people-graph-' + currentResult.username + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+  </script>
+</body>
+</html>

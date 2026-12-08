@@ -12,6 +12,7 @@ import { KarhutlaPage } from './pages/KarhutlaPage';
 import { CctvPublikPage } from './pages/CctvPublikPage';
 import { PlatNomorPage } from './pages/PlatNomorPage';
 import { ReconPage } from './pages/ReconPages';
+import { PeopleSearchPage } from './pages/PeopleSearchPage';
 import { OtherPages } from './pages/OtherPages';
 import { ApiKeyModal } from './components/ApiKeyModal';
 
@@ -38,6 +39,8 @@ export default function App() {
         return <CctvPublikPage />;
       case 'plat-nomor':
         return <PlatNomorPage />;
+      case 'people-graph':
+        return <PeopleSearchPage />;
       case 'username':
       case 'email':
       case 'domain':
