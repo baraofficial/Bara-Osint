@@ -13,6 +13,7 @@ import { CctvPublikPage } from './pages/CctvPublikPage';
 import { PlatNomorPage } from './pages/PlatNomorPage';
 import { ReconPage } from './pages/ReconPages';
 import { PeopleSearchPage } from './pages/PeopleSearchPage';
+import { MetadataExtractorPage } from './pages/MetadataExtractorPage';
 import { OtherPages } from './pages/OtherPages';
 import { ApiKeyModal } from './components/ApiKeyModal';
 
@@ -41,6 +42,8 @@ export default function App() {
         return <PlatNomorPage />;
       case 'people-graph':
         return <PeopleSearchPage />;
+      case 'metadata-extractor':
+        return <MetadataExtractorPage />;
       case 'username':
       case 'email':
       case 'domain':

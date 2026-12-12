@@ -8,6 +8,7 @@ export type MenuId =
   // RECON
   | 'username'
   | 'people-graph'
+  | 'metadata-extractor'
   | 'email'
   | 'domain'
   | 'ip-lookup'
