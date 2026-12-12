@@ -1812,6 +1812,849 @@ async function handlePeopleGraph(searchParams: URLSearchParams, res: ServerRespo
   }
 }
 
+// --- Reverse Image Search, Email-to-Social Finder, & Dark Web Breach Scanner ---
+
+function buildReverseImageEngineLinks(imageUrl: string) {
+  const encoded = encodeURIComponent(imageUrl);
+  return [
+    { name: 'Google Lens', url: `https://lens.google.com/uploadbyurl?url=${encoded}`, note: 'Visual match & objek' },
+    { name: 'Yandex Images', url: `https://yandex.com/images/search?rpt=imageview&url=${encoded}`, note: 'Wajah & sumber web' },
+    {
+      name: 'Bing Visual Search',
+      url: `https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIIRP&sbisrc=UrlPaste&q=imgurl:${encoded}`,
+      note: 'Duplikat & variasi',
+    },
+    { name: 'TinEye', url: `https://tineye.com/search?url=${encoded}`, note: 'Riwayat domain gambar' },
+    { name: 'SauceNAO', url: `https://saucenao.com/search.php?url=${encoded}`, note: 'Ilustrasi & sumber asli' },
+    { name: 'IQDB', url: `https://iqdb.org/?url=${encoded}`, note: 'Multi-board archive' },
+  ];
+}
+
+async function queryWikimediaBySha1(sha1: string): Promise<any[]> {
+  try {
+    const r = await fetch(
+      `https://commons.wikimedia.org/w/api.php?action=query&list=allimages&aisha1=${encodeURIComponent(sha1)}&aiprop=url|size|mime|timestamp|user&format=json`,
+      { headers: { 'User-Agent': 'BARAOSINT-Intel/2.0' }, signal: AbortSignal.timeout(5000) }
+    );
+    if (!r.ok) return [];
+    const data: any = await r.json();
+    const list = Array.isArray(data?.query?.allimages) ? data.query.allimages : [];
+    return list.map((img: any) => ({
+      title: img.name || img.title || 'Wikimedia File',
+      url: sanitizeSafeWebUrl(img.descriptionurl) || sanitizeSafeWebUrl(img.url),
+      imageUrl: sanitizeSafeWebUrl(img.url),
+      mime: img.mime || null,
+      width: img.width || null,
+      height: img.height || null,
+      user: img.user || null,
+      timestamp: img.timestamp || null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPublicImageSafe(rawUrl: string): Promise<{
+  finalUrl: string;
+  contentType: string;
+  bytes: Buffer;
+}> {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop < 3; hop++) {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Hanya URL HTTP/HTTPS yang diizinkan.');
+    }
+    if (parsed.port && parsed.port !== '80' && parsed.port !== '443') {
+      throw new Error('Hanya port HTTP/HTTPS standar (80/443) yang diizinkan.');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('URL tidak boleh mengandung kredensial.');
+    }
+    const hostname = normalizeHostname(parsed.hostname);
+    if (!hostname) {
+      throw new Error('Hostname URL gambar tidak valid.');
+    }
+    await assertPublicHost(hostname);
+
+    const res = await fetch(parsed.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'BARAOSINT-Intel/2.0',
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      },
+      signal: AbortSignal.timeout(6500),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error(`Redirect kosong (HTTP ${res.status})`);
+      currentUrl = new URL(loc, parsed).toString();
+      continue;
+    }
+
+    if (!res.ok) {
+      throw new Error(`Server gambar merespons HTTP ${res.status}`);
+    }
+
+    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!contentType.startsWith('image/')) {
+      throw new Error(`URL bukan file gambar (Content-Type: ${contentType || 'unknown'})`);
+    }
+
+    const contentLen = Number(res.headers.get('content-length') || 0);
+    if (contentLen > 8 * 1024 * 1024) {
+      throw new Error('Ukuran gambar melebihi batas 8 MB.');
+    }
+
+    const arrBuf = await res.arrayBuffer();
+    if (arrBuf.byteLength > 8 * 1024 * 1024) {
+      throw new Error('Ukuran gambar melebihi batas 8 MB.');
+    }
+
+    return {
+      finalUrl: parsed.toString(),
+      contentType,
+      bytes: Buffer.from(arrBuf),
+    };
+  }
+  throw new Error('Terlalu banyak redirect saat mengambil gambar.');
+}
+
+async function handleReverseImage(searchParams: URLSearchParams, res: ServerResponse) {
+  try {
+    const sha1Param = String(searchParams.get('sha1') || '').trim().toLowerCase();
+    if (sha1Param) {
+      if (!/^[a-f0-9]{40}$/.test(sha1Param)) {
+        return sendJson(res, 400, { error: 'Format hash SHA-1 tidak valid (harus 40 karakter hex).' });
+      }
+      const wikimediaMatches = await queryWikimediaBySha1(sha1Param);
+      return sendJson(res, 200, {
+        mode: 'SHA1_LOOKUP',
+        sha1: sha1Param,
+        wikimediaMatches,
+        checkedAt: new Date().toISOString(),
+      });
+    }
+
+    const rawUrl = String(searchParams.get('url') || '').trim();
+    const safeUrl = sanitizeSafeWebUrl(rawUrl);
+    if (!safeUrl) {
+      return sendJson(res, 400, { error: 'Masukkan URL gambar HTTP/HTTPS yang valid.' });
+    }
+
+    const fetched = await fetchPublicImageSafe(safeUrl);
+    const sha256 = crypto.createHash('sha256').update(fetched.bytes).digest('hex');
+    const sha1 = crypto.createHash('sha1').update(fetched.bytes).digest('hex');
+    const wikimediaMatches = await queryWikimediaBySha1(sha1);
+
+    return sendJson(res, 200, {
+      mode: 'URL_INSPECT',
+      imageUrl: fetched.finalUrl,
+      contentType: fetched.contentType,
+      sizeBytes: fetched.bytes.byteLength,
+      sha256,
+      sha1,
+      wikimediaMatches,
+      engines: buildReverseImageEngineLinks(fetched.finalUrl),
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    return sendJson(res, 400, { error: err?.message || 'Gagal menganalisis URL gambar' });
+  }
+}
+
+function detectMailProvider(mxRecords: Array<{ exchange: string; priority: number }>): string {
+  const joined = mxRecords.map((m) => m.exchange.toLowerCase()).join(' ');
+  if (!joined) return 'Tidak ada MX Record';
+  if (joined.includes('google.com') || joined.includes('googlemail.com')) return 'Google Workspace / Gmail';
+  if (joined.includes('outlook.com') || joined.includes('protection.outlook.com')) return 'Microsoft 365 / Outlook';
+  if (joined.includes('protonmail.ch') || joined.includes('proton.ch')) return 'Proton Mail';
+  if (joined.includes('zoho.com') || joined.includes('zoho.eu')) return 'Zoho Mail';
+  if (joined.includes('yahoodns.net')) return 'Yahoo Mail';
+  if (joined.includes('icloud.com') || joined.includes('me.com')) return 'Apple iCloud Mail';
+  if (joined.includes('yandex.net') || joined.includes('yandex.ru')) return 'Yandex Mail';
+  if (joined.includes('secureserver.net')) return 'GoDaddy Mail';
+  if (joined.includes('cloudflare.net')) return 'Cloudflare Email Routing';
+  return `Custom MX (${mxRecords[0].exchange})`;
+}
+
+async function handleEmailSocial(searchParams: URLSearchParams, res: ServerResponse) {
+  try {
+    const email = String(searchParams.get('target') || '').trim().toLowerCase();
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return sendJson(res, 400, { error: 'Masukkan alamat email yang valid (contoh: target@domain.com).' });
+    }
+
+    const [localPart, rawDomain] = email.split('@');
+    const domain = normalizeHostname(rawDomain);
+    if (!domain) {
+      return sendJson(res, 400, { error: 'Domain email tidak valid.' });
+    }
+
+    const md5Hash = crypto.createHash('md5').update(email).digest('hex');
+    const headers = { 'User-Agent': 'BARAOSINT-Intel/2.0' };
+    const encodedEmail = encodeURIComponent(email);
+    const validHandle = /^[a-zA-Z0-9_.-]{2,40}$/.test(localPart);
+    const u = encodeURIComponent(localPart);
+
+    const directChecks = [
+      (async () => {
+        try {
+          const r = await fetch(`https://www.gravatar.com/${md5Hash}.json`, {
+            headers,
+            signal: AbortSignal.timeout(5500),
+          });
+          if (!r.ok) {
+            return {
+              platform: 'Gravatar',
+              found: false,
+              matchType: 'email',
+              url: `https://gravatar.com/${md5Hash}`,
+              details: 'Tidak terdaftar di Gravatar',
+              avatar: null,
+              linkedAccounts: [] as any[],
+            };
+          }
+          const data: any = await r.json();
+          const entry = Array.isArray(data?.entry) ? data.entry[0] : null;
+          if (!entry) {
+            return {
+              platform: 'Gravatar',
+              found: false,
+              matchType: 'email',
+              url: `https://gravatar.com/${md5Hash}`,
+              details: 'Profil tidak ditemukan',
+              avatar: null,
+              linkedAccounts: [] as any[],
+            };
+          }
+          const linkedAccounts = Array.isArray(entry.accounts)
+            ? entry.accounts
+                .map((acc: any) => ({
+                  platform: acc.shortname || acc.domain || 'Linked Account',
+                  username: acc.username || acc.display || '',
+                  url: sanitizeSafeWebUrl(acc.url),
+                }))
+                .filter((a: any) => a.url)
+            : [];
+          return {
+            platform: 'Gravatar',
+            found: true,
+            matchType: 'email',
+            displayName: entry.displayName || entry.preferredUsername || localPart,
+            url: sanitizeSafeWebUrl(entry.profileUrl) || `https://gravatar.com/${md5Hash}`,
+            details: `${entry.displayName || entry.preferredUsername || 'Profil Aktif'}${
+              linkedAccounts.length ? ` • ${linkedAccounts.length} akun tertaut` : ''
+            }`,
+            avatar: sanitizeSafeWebUrl(entry.thumbnailUrl),
+            location: entry.currentLocation || null,
+            aboutMe: entry.aboutMe || null,
+            linkedAccounts,
+          };
+        } catch {
+          return {
+            platform: 'Gravatar',
+            found: false,
+            matchType: 'email',
+            url: `https://gravatar.com/${md5Hash}`,
+            details: 'Timeout / gagal terhubung',
+            avatar: null,
+            linkedAccounts: [] as any[],
+          };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(
+            `https://api.github.com/search/users?q=${encodedEmail}+in:email`,
+            { headers, signal: AbortSignal.timeout(5500) }
+          );
+          if (!r.ok) {
+            return {
+              platform: 'GitHub (Email Match)',
+              found: false,
+              matchType: 'email',
+              url: `https://github.com/search?q=${encodedEmail}&type=users`,
+              details: `Rate limit / HTTP ${r.status}`,
+              avatar: null,
+            };
+          }
+          const data: any = await r.json();
+          const item = Array.isArray(data?.items) ? data.items[0] : null;
+          if (!item) {
+            return {
+              platform: 'GitHub (Email Match)',
+              found: false,
+              matchType: 'email',
+              url: `https://github.com/search?q=${encodedEmail}&type=users`,
+              details: 'Email tidak terekspos publik di GitHub',
+              avatar: null,
+            };
+          }
+          return {
+            platform: 'GitHub (Email Match)',
+            found: true,
+            matchType: 'email',
+            displayName: item.login,
+            url: sanitizeSafeWebUrl(item.html_url),
+            details: `Username: @${item.login} • ID: ${item.id}`,
+            avatar: sanitizeSafeWebUrl(item.avatar_url),
+          };
+        } catch {
+          return {
+            platform: 'GitHub (Email Match)',
+            found: false,
+            matchType: 'email',
+            url: `https://github.com/search?q=${encodedEmail}&type=users`,
+            details: 'Timeout / gagal terhubung',
+            avatar: null,
+          };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://www.duolingo.com/2017-06-30/users?email=${encodedEmail}`, {
+            headers,
+            signal: AbortSignal.timeout(5500),
+          });
+          if (!r.ok) {
+            return {
+              platform: 'Duolingo',
+              found: false,
+              matchType: 'email',
+              url: 'https://www.duolingo.com',
+              details: `HTTP ${r.status}`,
+              avatar: null,
+            };
+          }
+          const data: any = await r.json();
+          const user = Array.isArray(data?.users) ? data.users[0] : null;
+          if (!user) {
+            return {
+              platform: 'Duolingo',
+              found: false,
+              matchType: 'email',
+              url: 'https://www.duolingo.com',
+              details: 'Email tidak terdaftar',
+              avatar: null,
+            };
+          }
+          const pictureUrl = user.picture
+            ? sanitizeSafeWebUrl(
+                String(user.picture).startsWith('//') ? `https:${user.picture}/xlarge` : user.picture
+              )
+            : null;
+          return {
+            platform: 'Duolingo',
+            found: true,
+            matchType: 'email',
+            displayName: user.name || user.username,
+            url: `https://www.duolingo.com/profile/${encodeURIComponent(user.username || '')}`,
+            details: `@${user.username} • Total XP: ${user.totalXp ?? 0}`,
+            avatar: pictureUrl,
+          };
+        } catch {
+          return {
+            platform: 'Duolingo',
+            found: false,
+            matchType: 'email',
+            url: 'https://www.duolingo.com',
+            details: 'Timeout / gagal terhubung',
+            avatar: null,
+          };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(
+            `https://api.protonmail.ch/pks/lookup?op=index&search=${encodedEmail}`,
+            { headers, signal: AbortSignal.timeout(5500) }
+          );
+          const text = r.ok ? await r.text() : '';
+          const pubMatch = text.match(/^pub:([a-fA-F0-9]+):/m);
+          if (!pubMatch) {
+            return {
+              platform: 'Proton PGP Keyserver',
+              found: false,
+              matchType: 'email',
+              url: `https://api.protonmail.ch/pks/lookup?op=index&search=${encodedEmail}`,
+              details: 'Kunci PGP Proton tidak ditemukan',
+              avatar: null,
+            };
+          }
+          return {
+            platform: 'Proton PGP Keyserver',
+            found: true,
+            matchType: 'email',
+            url: `https://api.protonmail.ch/pks/lookup?op=get&search=${encodedEmail}`,
+            details: `PGP Fingerprint: ${pubMatch[1].slice(0, 16)}...`,
+            avatar: null,
+          };
+        } catch {
+          return {
+            platform: 'Proton PGP Keyserver',
+            found: false,
+            matchType: 'email',
+            url: 'https://proton.me',
+            details: 'Timeout / gagal terhubung',
+            avatar: null,
+          };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(`https://keys.openpgp.org/vks/v1/by-email/${encodedEmail}`, {
+            headers,
+            signal: AbortSignal.timeout(5500),
+          });
+          if (!r.ok) {
+            return {
+              platform: 'OpenPGP Keyserver',
+              found: false,
+              matchType: 'email',
+              url: 'https://keys.openpgp.org',
+              details: 'Tidak ada kunci PGP terverifikasi',
+              avatar: null,
+            };
+          }
+          return {
+            platform: 'OpenPGP Keyserver',
+            found: true,
+            matchType: 'email',
+            url: `https://keys.openpgp.org/search?q=${encodedEmail}`,
+            details: 'Kunci publik PGP terverifikasi tersedia',
+            avatar: null,
+          };
+        } catch {
+          return {
+            platform: 'OpenPGP Keyserver',
+            found: false,
+            matchType: 'email',
+            url: 'https://keys.openpgp.org',
+            details: 'Timeout / gagal terhubung',
+            avatar: null,
+          };
+        }
+      })(),
+      (async () => {
+        try {
+          const r = await fetch(
+            `https://keyserver.ubuntu.com/pks/lookup?op=index&options=mr&search=${encodedEmail}`,
+            { headers, signal: AbortSignal.timeout(5500) }
+          );
+          const text = r.ok ? await r.text() : '';
+          const pubMatch = text.match(/^pub:([a-fA-F0-9]+):/m);
+          if (!pubMatch) {
+            return {
+              platform: 'Ubuntu PGP Keyserver',
+              found: false,
+              matchType: 'email',
+              url: `https://keyserver.ubuntu.com/pks/lookup?search=${encodedEmail}&op=index`,
+              details: 'Tidak ada kunci publik terdaftar',
+              avatar: null,
+            };
+          }
+          return {
+            platform: 'Ubuntu PGP Keyserver',
+            found: true,
+            matchType: 'email',
+            url: `https://keyserver.ubuntu.com/pks/lookup?search=${encodedEmail}&op=index`,
+            details: `Key ID: ${pubMatch[1].slice(0, 16)}...`,
+            avatar: null,
+          };
+        } catch {
+          return {
+            platform: 'Ubuntu PGP Keyserver',
+            found: false,
+            matchType: 'email',
+            url: 'https://keyserver.ubuntu.com',
+            details: 'Timeout / gagal terhubung',
+            avatar: null,
+          };
+        }
+      })(),
+    ];
+
+    const pivotChecks = validHandle
+      ? [
+          (async () => {
+            try {
+              const r = await fetch(`https://api.github.com/users/${u}`, {
+                headers,
+                signal: AbortSignal.timeout(5000),
+              });
+              if (!r.ok) {
+                return { platform: 'GitHub (@handle)', found: false, url: `https://github.com/${u}`, details: 'Tidak ditemukan' };
+              }
+              const d: any = await r.json();
+              return {
+                platform: 'GitHub (@handle)',
+                found: true,
+                url: sanitizeSafeWebUrl(d.html_url) || `https://github.com/${u}`,
+                details: `${d.name || d.login} • ${d.public_repos ?? 0} repo`,
+                avatar: sanitizeSafeWebUrl(d.avatar_url),
+              };
+            } catch {
+              return { platform: 'GitHub (@handle)', found: false, url: `https://github.com/${u}`, details: 'Timeout' };
+            }
+          })(),
+          (async () => {
+            try {
+              const r = await fetch(`https://gitlab.com/api/v4/users?username=${u}`, {
+                headers,
+                signal: AbortSignal.timeout(5000),
+              });
+              const d: any = r.ok ? await r.json() : [];
+              if (!Array.isArray(d) || d.length === 0) {
+                return { platform: 'GitLab (@handle)', found: false, url: `https://gitlab.com/${u}`, details: 'Tidak ditemukan' };
+              }
+              return {
+                platform: 'GitLab (@handle)',
+                found: true,
+                url: sanitizeSafeWebUrl(d[0].web_url) || `https://gitlab.com/${u}`,
+                details: `${d[0].name || localPart} (${d[0].state || 'active'})`,
+                avatar: sanitizeSafeWebUrl(d[0].avatar_url),
+              };
+            } catch {
+              return { platform: 'GitLab (@handle)', found: false, url: `https://gitlab.com/${u}`, details: 'Timeout' };
+            }
+          })(),
+          (async () => {
+            try {
+              const r = await fetch(`https://dev.to/api/users/by_username?url=${u}`, {
+                headers,
+                signal: AbortSignal.timeout(5000),
+              });
+              if (!r.ok) {
+                return { platform: 'Dev.to (@handle)', found: false, url: `https://dev.to/${u}`, details: 'Tidak ditemukan' };
+              }
+              const d: any = await r.json();
+              return {
+                platform: 'Dev.to (@handle)',
+                found: true,
+                url: `https://dev.to/${encodeURIComponent(d.username || localPart)}`,
+                details: `${d.name || localPart} • ${d.joined_at || '-'}`,
+                avatar: sanitizeSafeWebUrl(d.profile_image),
+              };
+            } catch {
+              return { platform: 'Dev.to (@handle)', found: false, url: `https://dev.to/${u}`, details: 'Timeout' };
+            }
+          })(),
+          (async () => {
+            try {
+              const r = await fetch(`https://keybase.io/_/api/1.0/user/lookup.json?usernames=${u}`, {
+                headers,
+                signal: AbortSignal.timeout(5000),
+              });
+              const d: any = r.ok ? await r.json() : null;
+              const user = d?.them?.[0];
+              if (!user) {
+                return { platform: 'Keybase (@handle)', found: false, url: `https://keybase.io/${u}`, details: 'Tidak ditemukan' };
+              }
+              return {
+                platform: 'Keybase (@handle)',
+                found: true,
+                url: `https://keybase.io/${u}`,
+                details: user.profile?.full_name || localPart,
+                avatar: sanitizeSafeWebUrl(user.pictures?.primary?.url),
+              };
+            } catch {
+              return { platform: 'Keybase (@handle)', found: false, url: `https://keybase.io/${u}`, details: 'Timeout' };
+            }
+          })(),
+          (async () => {
+            try {
+              const r = await fetch(`https://api.chess.com/pub/player/${u}`, {
+                headers,
+                signal: AbortSignal.timeout(5000),
+              });
+              if (!r.ok) {
+                return { platform: 'Chess.com (@handle)', found: false, url: `https://www.chess.com/member/${u}`, details: 'Tidak ditemukan' };
+              }
+              const d: any = await r.json();
+              return {
+                platform: 'Chess.com (@handle)',
+                found: true,
+                url: sanitizeSafeWebUrl(d.url) || `https://www.chess.com/member/${u}`,
+                details: `${d.status || 'member'} • ${d.followers ?? 0} followers`,
+                avatar: sanitizeSafeWebUrl(d.avatar),
+              };
+            } catch {
+              return { platform: 'Chess.com (@handle)', found: false, url: `https://www.chess.com/member/${u}`, details: 'Timeout' };
+            }
+          })(),
+          (async () => {
+            try {
+              const r = await fetch(`https://lichess.org/api/user/${u}`, {
+                headers,
+                signal: AbortSignal.timeout(5000),
+              });
+              if (!r.ok) {
+                return { platform: 'Lichess (@handle)', found: false, url: `https://lichess.org/@/${u}`, details: 'Tidak ditemukan' };
+              }
+              const d: any = await r.json();
+              return {
+                platform: 'Lichess (@handle)',
+                found: true,
+                url: sanitizeSafeWebUrl(d.url) || `https://lichess.org/@/${u}`,
+                details: `Games: ${d.count?.all ?? 0}`,
+              };
+            } catch {
+              return { platform: 'Lichess (@handle)', found: false, url: `https://lichess.org/@/${u}`, details: 'Timeout' };
+            }
+          })(),
+        ]
+      : [];
+
+    const [mxRes, directResults, pivotResults] = await Promise.all([
+      dns.resolveMx(domain).catch(() => []),
+      Promise.all(directChecks),
+      Promise.all(pivotChecks),
+    ]);
+
+    const sortedMx = Array.isArray(mxRes) ? [...mxRes].sort((a, b) => a.priority - b.priority) : [];
+    const mailProvider = detectMailProvider(sortedMx);
+    const gravatarMatch = directResults.find((d) => d.platform === 'Gravatar' && d.found) as any;
+    const githubMatch = directResults.find((d) => d.platform === 'GitHub (Email Match)' && d.found) as any;
+    const duolingoMatch = directResults.find((d) => d.platform === 'Duolingo' && d.found) as any;
+
+    return sendJson(res, 200, {
+      email,
+      localPart,
+      domain,
+      md5Hash,
+      mailProvider,
+      hasMx: sortedMx.length > 0,
+      mx: sortedMx,
+      summary: {
+        displayName:
+          gravatarMatch?.displayName ||
+          githubMatch?.displayName ||
+          duolingoMatch?.displayName ||
+          localPart,
+        avatarUrl: gravatarMatch?.avatar || githubMatch?.avatar || duolingoMatch?.avatar || null,
+        location: gravatarMatch?.location || null,
+        bio: gravatarMatch?.aboutMe || null,
+        directFoundCount: directResults.filter((r) => r.found).length,
+        directTotalCount: directResults.length,
+        pivotFoundCount: pivotResults.filter((r) => r.found).length,
+        pivotTotalCount: pivotResults.length,
+      },
+      linkedAccounts: gravatarMatch?.linkedAccounts || [],
+      directMatches: directResults,
+      handlePivots: pivotResults,
+      searchedAt: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    return sendJson(res, 502, { error: err?.message || 'Gagal melakukan Email to Social lookup' });
+  }
+}
+
+async function handleBreachScan(searchParams: URLSearchParams, res: ServerResponse) {
+  try {
+    const sha1Prefix = String(searchParams.get('sha1prefix') || '').trim().toUpperCase();
+    if (sha1Prefix) {
+      if (!/^[A-F0-9]{5}$/.test(sha1Prefix)) {
+        return sendJson(res, 400, { error: 'Prefix SHA-1 harus tepat 5 karakter heksadesimal.' });
+      }
+      const pwnRes = await fetch(`https://api.pwnedpasswords.com/range/${sha1Prefix}`, {
+        headers: { 'User-Agent': 'BARAOSINT-Intel/2.0', 'Add-Padding': 'true' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!pwnRes.ok) {
+        return sendJson(res, 502, { error: `HIBP Pwned Passwords HTTP ${pwnRes.status}` });
+      }
+      const text = await pwnRes.text();
+      return sendJson(res, 200, { mode: 'PWNED_PASSWORD_RANGE', prefix: sha1Prefix, rangeData: text });
+    }
+
+    const rawTarget = String(searchParams.get('target') || '').trim().toLowerCase();
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawTarget);
+    const isUsername = /^[a-z0-9_.-]{2,40}$/.test(rawTarget);
+    if (!rawTarget || rawTarget.length > 254 || (!isEmail && !isUsername)) {
+      return sendJson(res, 400, {
+        error: 'Masukkan alamat email atau username yang valid (2-40 karakter).',
+      });
+    }
+
+    const cacheKey = `breach_scan_${rawTarget}`;
+    const cached = getCached<any>(cacheKey);
+    if (cached) return sendJson(res, 200, cached);
+
+    const headers = { 'User-Agent': 'BARAOSINT-Intel/2.0' };
+    const encoded = encodeURIComponent(rawTarget);
+
+    const [xposedAnalyticsRes, xposedFallbackRes, hudsonRes, leakCheckRes] = await Promise.all([
+      isEmail
+        ? fetch(`https://api.xposedornot.com/v1/breach-analytics?email=${encoded}`, {
+            headers,
+            signal: AbortSignal.timeout(7000),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
+      isEmail
+        ? fetch(`https://api.xposedornot.com/v1/check-email/${encoded}`, {
+            headers,
+            signal: AbortSignal.timeout(6000),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
+      fetch(
+        isEmail
+          ? `https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email=${encoded}`
+          : `https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-username?username=${encoded}`,
+        { headers, signal: AbortSignal.timeout(7000) }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`https://leakcheck.io/api/public?check=${encoded}`, {
+        headers,
+        signal: AbortSignal.timeout(7000),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    const breachesList: any[] = [];
+    const seenBreachNames = new Set<string>();
+
+    const analyticsDetails: any[] = Array.isArray(xposedAnalyticsRes?.ExposedBreaches?.breaches_details)
+      ? xposedAnalyticsRes.ExposedBreaches.breaches_details
+      : [];
+
+    for (const b of analyticsDetails) {
+      const name = String(b.breach || b.domain || 'Unknown Breach');
+      seenBreachNames.add(name.toLowerCase());
+      breachesList.push({
+        sourceEngine: 'XposedOrNot',
+        name,
+        domain: b.domain || '-',
+        date: b.xposed_date || '-',
+        industry: b.industry || '-',
+        records: Number(b.xposed_records || 0),
+        passwordRisk: b.password_risk || 'unknown',
+        exposedData: b.xposed_data ? String(b.xposed_data).split(';').map((s) => s.trim()).filter(Boolean) : [],
+        details: b.details || '',
+        verified: b.verified === 'Yes',
+      });
+    }
+
+    const fallbackNames: string[] = Array.isArray(xposedFallbackRes?.breaches?.[0])
+      ? xposedFallbackRes.breaches[0]
+      : [];
+    for (const name of fallbackNames) {
+      if (!seenBreachNames.has(String(name).toLowerCase())) {
+        seenBreachNames.add(String(name).toLowerCase());
+        breachesList.push({
+          sourceEngine: 'XposedOrNot',
+          name: String(name),
+          domain: '-',
+          date: '-',
+          industry: '-',
+          records: 0,
+          passwordRisk: 'unknown',
+          exposedData: [],
+          details: 'Tercatat dalam indeks kebocoran XposedOrNot.',
+          verified: true,
+        });
+      }
+    }
+
+    const leakSources: any[] = Array.isArray(leakCheckRes?.sources) ? leakCheckRes.sources : [];
+    const leakFields: string[] = Array.isArray(leakCheckRes?.fields) ? leakCheckRes.fields : [];
+    for (const s of leakSources) {
+      const name = String(s.name || 'Unknown Source');
+      if (!seenBreachNames.has(name.toLowerCase())) {
+        seenBreachNames.add(name.toLowerCase());
+        breachesList.push({
+          sourceEngine: 'LeakCheck',
+          name,
+          domain: name.includes('.') ? name.toLowerCase() : '-',
+          date: s.date || '-',
+          industry: 'Database Leak',
+          records: 0,
+          passwordRisk: leakFields.includes('password') ? 'exposed' : 'unknown',
+          exposedData: leakFields,
+          details: `Terdeteksi pada kompilasi kebocoran ${name}.`,
+          verified: true,
+        });
+      }
+    }
+
+    const rawStealers: any[] = Array.isArray(hudsonRes?.stealers) ? hudsonRes.stealers : [];
+    const stealers = rawStealers.map((st: any) => ({
+      dateCompromised: st.date_compromised || null,
+      computerName: st.computer_name || 'Unknown Host',
+      operatingSystem: st.operating_system || 'Unknown OS',
+      malwarePath: st.malware_path || 'Tidak tercantum',
+      ip: st.ip || '-',
+      antiviruses: Array.isArray(st.antiviruses) ? st.antiviruses : st.antiviruses ? [st.antiviruses] : [],
+      totalCorporateServices: Number(st.total_corporate_services || 0),
+      totalUserServices: Number(st.total_user_services || 0),
+      topLoginsCount: Array.isArray(st.top_logins) ? st.top_logins.length : 0,
+    }));
+
+    const riskObj = Array.isArray(xposedAnalyticsRes?.BreachMetrics?.risk)
+      ? xposedAnalyticsRes.BreachMetrics.risk[0]
+      : null;
+    const pwdStrength = Array.isArray(xposedAnalyticsRes?.BreachMetrics?.passwords_strength)
+      ? xposedAnalyticsRes.BreachMetrics.passwords_strength[0]
+      : null;
+    const pastesSummary = xposedAnalyticsRes?.PastesSummary || null;
+
+    let riskLabel = riskObj?.risk_label || 'Safe';
+    let riskScore = Number(riskObj?.risk_score || 0);
+    if (stealers.length > 0) {
+      riskLabel = 'Critical';
+      riskScore = Math.max(riskScore, 95);
+    } else if (breachesList.length > 0 && riskScore === 0) {
+      riskLabel = breachesList.length >= 5 ? 'High' : 'Medium';
+      riskScore = Math.min(90, breachesList.length * 15);
+    }
+
+    const payload = {
+      target: rawTarget,
+      targetType: isEmail ? 'email' : 'username',
+      risk: {
+        label: riskLabel,
+        score: riskScore,
+      },
+      summary: {
+        totalBreaches: breachesList.length,
+        leakCheckRecords: Number(leakCheckRes?.found || 0),
+        infostealerHits: stealers.length,
+        exposedPasteCount: Number(pastesSummary?.cnt || 0),
+        leakedFields: leakFields,
+      },
+      passwordStrength: pwdStrength
+        ? {
+            plainText: Number(pwdStrength.PlainText || 0),
+            easyToCrack: Number(pwdStrength.EasyToCrack || 0),
+            strongHash: Number(pwdStrength.StrongHash || 0),
+            unknown: Number(pwdStrength.Unknown || 0),
+          }
+        : null,
+      stealers,
+      breaches: breachesList,
+      sourcesStatus: {
+        xposedOrNot: Boolean(xposedAnalyticsRes || xposedFallbackRes),
+        hudsonRock: Boolean(hudsonRes),
+        leakCheck: Boolean(leakCheckRes),
+      },
+      scannedAt: new Date().toISOString(),
+    };
+
+    setCached(cacheKey, payload, 60_000);
+    return sendJson(res, 200, payload);
+  } catch (err: any) {
+    return sendJson(res, 502, { error: err?.message || 'Gagal menjalankan Dark Web Breach Scanner' });
+  }
+}
+
 // --- Unified Request Dispatcher (Vercel Serverless + Local Express) ---
 
 export async function handleOsintRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1869,6 +2712,15 @@ export async function handleOsintRequest(req: IncomingMessage, res: ServerRespon
         return;
       case '/api/osint/people-graph':
         await handlePeopleGraph(parsed.searchParams, res);
+        return;
+      case '/api/osint/reverse-image':
+        await handleReverseImage(parsed.searchParams, res);
+        return;
+      case '/api/osint/email-social':
+        await handleEmailSocial(parsed.searchParams, res);
+        return;
+      case '/api/osint/breach-scan':
+        await handleBreachScan(parsed.searchParams, res);
         return;
       case '/api/osint/game':
         await handleGame(parsed.searchParams, res);

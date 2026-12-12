@@ -9,7 +9,10 @@ export type MenuId =
   | 'username'
   | 'people-graph'
   | 'metadata-extractor'
+  | 'reverse-image'
   | 'email'
+  | 'email-social'
+  | 'darkweb-scanner'
   | 'domain'
   | 'ip-lookup'
   // INDONESIA

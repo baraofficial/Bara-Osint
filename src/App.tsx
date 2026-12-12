@@ -14,6 +14,9 @@ import { PlatNomorPage } from './pages/PlatNomorPage';
 import { ReconPage } from './pages/ReconPages';
 import { PeopleSearchPage } from './pages/PeopleSearchPage';
 import { MetadataExtractorPage } from './pages/MetadataExtractorPage';
+import { ReverseImagePage } from './pages/ReverseImagePage';
+import { EmailSocialPage } from './pages/EmailSocialPage';
+import { DarkWebScannerPage } from './pages/DarkWebScannerPage';
 import { OtherPages } from './pages/OtherPages';
 import { ApiKeyModal } from './components/ApiKeyModal';
 
@@ -44,6 +47,12 @@ export default function App() {
         return <PeopleSearchPage />;
       case 'metadata-extractor':
         return <MetadataExtractorPage />;
+      case 'reverse-image':
+        return <ReverseImagePage />;
+      case 'email-social':
+        return <EmailSocialPage />;
+      case 'darkweb-scanner':
+        return <DarkWebScannerPage />;
       case 'username':
       case 'email':
       case 'domain':

@@ -8,7 +8,10 @@ import {
   Search,
   Share2,
   Camera,
+  ScanSearch,
   Mail,
+  AtSign,
+  Radar,
   Globe,
   MapPin,
   Phone,
@@ -56,7 +59,10 @@ const MENU_CATEGORIES: MenuCategory[] = [
       { id: 'username', label: 'Username', iconName: 'Search' },
       { id: 'people-graph', label: 'People Search & Graph', iconName: 'Share2' },
       { id: 'metadata-extractor', label: 'Metadata Extractor', iconName: 'Camera' },
+      { id: 'reverse-image', label: 'Reverse Image Search', iconName: 'ScanSearch' },
       { id: 'email', label: 'Email', iconName: 'Mail' },
+      { id: 'email-social', label: 'Email to Social Finder', iconName: 'AtSign' },
+      { id: 'darkweb-scanner', label: 'Dark Web Breach Scanner', iconName: 'Radar' },
       { id: 'domain', label: 'Domain', iconName: 'Globe' },
       { id: 'ip-lookup', label: 'IP lookup', iconName: 'MapPin' },
     ],
@@ -132,7 +138,10 @@ const renderIcon = (name: string, isActive: boolean, isDanger?: boolean) => {
     case 'Search': return <Search {...props} />;
     case 'Share2': return <Share2 {...props} />;
     case 'Camera': return <Camera {...props} />;
+    case 'ScanSearch': return <ScanSearch {...props} />;
     case 'Mail': return <Mail {...props} />;
+    case 'AtSign': return <AtSign {...props} />;
+    case 'Radar': return <Radar {...props} />;
     case 'Globe': return <Globe {...props} />;
     case 'MapPin': return <MapPin {...props} />;
     case 'Phone': return <Phone {...props} />;

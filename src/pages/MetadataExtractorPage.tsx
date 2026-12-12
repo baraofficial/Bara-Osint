@@ -206,6 +206,17 @@ function parseExifGps(tags: Record<string, any>): GpsCoordinates | null {
   };
 }
 
+function cleanExifString(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const text = String(raw);
+  const multiNulIdx = text.search(/\u0000{2,}/);
+  const sliced = multiNulIdx >= 0 ? text.slice(0, multiNulIdx) : text;
+  return sliced
+    .replace(/[\u0000-\u001F\u007F\uFFFD]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function parseExifDateTime(tags: Record<string, any>): {
   dateRaw: string | null;
   dateFormatted: string | null;
@@ -222,7 +233,10 @@ function parseExifDateTime(tags: Record<string, any>): {
     return { dateRaw: null, dateFormatted: null, timeRaw: null };
   }
 
-  const trimmed = raw.trim();
+  const trimmed = cleanExifString(raw);
+  if (!trimmed) {
+    return { dateRaw: null, dateFormatted: null, timeRaw: null };
+  }
   const match = trimmed.match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:\s+(\d{2}:\d{2}:\d{2}))?/);
   if (!match) {
     return { dateRaw: trimmed, dateFormatted: trimmed, timeRaw: null };
@@ -281,12 +295,12 @@ function formatExifTagValue(key: string, val: any): string {
   }
   if (typeof val === 'object') {
     try {
-      return JSON.stringify(val);
+      return cleanExifString(JSON.stringify(val)) || '—';
     } catch {
-      return String(val);
+      return cleanExifString(val) || '—';
     }
   }
-  return String(val).trim() || '—';
+  return cleanExifString(val) || '—';
 }
 
 async function parsePngTextChunks(file: File): Promise<Array<{ key: string; value: string }>> {
@@ -646,9 +660,9 @@ export const MetadataExtractorPage: React.FC = () => {
 
       const { dateRaw, dateFormatted, timeRaw } = parseExifDateTime(tags);
       const gps = parseExifGps(tags);
-      const make = tags.Make ? String(tags.Make).trim() : null;
-      const model = tags.Model ? String(tags.Model).trim() : null;
-      const software = tags.Software ? String(tags.Software).trim() : null;
+      const make = cleanExifString(tags.Make) || null;
+      const model = cleanExifString(tags.Model) || null;
+      const software = cleanExifString(tags.Software) || null;
 
       const allTags = Object.entries(tags)
         .filter(([k]) => k !== 'undefined')
@@ -1048,7 +1062,7 @@ export const MetadataExtractorPage: React.FC = () => {
                       <Smartphone className="w-3.5 h-3.5 text-[#3B82F6]" />
                       Merk HP / Kamera
                     </span>
-                    <span className="text-white font-mono text-right">
+                    <span className="text-white font-mono text-right min-w-0 break-words">
                       {metadata.make || <span className="text-[#666666]">Tidak tersedia</span>}
                     </span>
                   </div>
@@ -1058,7 +1072,7 @@ export const MetadataExtractorPage: React.FC = () => {
                       <Camera className="w-3.5 h-3.5 text-[#EC4899]" />
                       Model
                     </span>
-                    <span className="text-white font-mono text-right">
+                    <span className="text-white font-mono text-right min-w-0 break-words">
                       {metadata.model || <span className="text-[#666666]">Tidak tersedia</span>}
                     </span>
                   </div>
@@ -1066,7 +1080,7 @@ export const MetadataExtractorPage: React.FC = () => {
                   {metadata.software && (
                     <div className="py-2.5 flex items-center justify-between gap-3">
                       <span className="text-[#888888] shrink-0">Software / OS</span>
-                      <span className="text-[#CCCCCC] font-mono truncate text-right">
+                      <span className="text-[#CCCCCC] font-mono truncate text-right min-w-0">
                         {metadata.software}
                       </span>
                     </div>
