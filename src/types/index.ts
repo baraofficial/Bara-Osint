@@ -5,6 +5,7 @@ export type MenuId =
   | 'cyber'
   | 'beranda'
   | 'osint-hub'
+  | 'ai-detective'
   // RECON
   | 'username'
   | 'people-graph'

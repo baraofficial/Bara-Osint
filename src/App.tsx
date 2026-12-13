@@ -17,6 +17,7 @@ import { MetadataExtractorPage } from './pages/MetadataExtractorPage';
 import { ReverseImagePage } from './pages/ReverseImagePage';
 import { EmailSocialPage } from './pages/EmailSocialPage';
 import { DarkWebScannerPage } from './pages/DarkWebScannerPage';
+import { AiDetectivePage } from './pages/AiDetectivePage';
 import { OtherPages } from './pages/OtherPages';
 import { ApiKeyModal } from './components/ApiKeyModal';
 
@@ -53,6 +54,8 @@ export default function App() {
         return <EmailSocialPage />;
       case 'darkweb-scanner':
         return <DarkWebScannerPage />;
+      case 'ai-detective':
+        return <AiDetectivePage onNavigate={setActiveMenu} />;
       case 'username':
       case 'email':
       case 'domain':

@@ -180,6 +180,7 @@ export const OtherPages: React.FC<OtherPagesProps> = ({ type, onNavigate, onOpen
   if (type === 'beranda' || type === 'osint-hub' || type === 'cyber') {
     const modules = [
       { id: 'cyber-patrol', title: 'Cyber Patrol AI', desc: 'Feed live FeodoTracker C2, OpenPhish, CISA KEV & SANS DShield.', cat: 'UTAMA' },
+      { id: 'ai-detective', title: 'AI Detektif OSINT', desc: 'Asisten chat hacker untuk panduan cek username, email, IP, domain & dorking.', cat: 'UTAMA' },
       { id: 'karhutla', title: 'Karhutla Live', desc: 'Hotspot satelit real-time NASA FIRMS & NASA EONET v3.', cat: 'UTAMA' },
       { id: 'cctv-publik', title: 'CCTV Publik Indonesia', desc: 'Pencarian YouTube Live CCTV real-time & portal ATCS Dishub.', cat: 'INDONESIA' },
       { id: 'plat-nomor', title: 'Cek Plat Nomor', desc: 'Dekoder NRKB Polri, sub-seri wilayah & portal E-Samsat.', cat: 'INDONESIA' },

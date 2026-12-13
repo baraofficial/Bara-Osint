@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 // --- Response & Request Helpers ---
 
@@ -2655,6 +2656,213 @@ async function handleBreachScan(searchParams: URLSearchParams, res: ServerRespon
   }
 }
 
+function readJsonBody(req: IncomingMessage, maxBytes = 65536): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    req.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(Object.assign(new Error('Payload permintaan melebihi batas 64 KB'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(Object.assign(new Error('Format body JSON tidak valid'), { statusCode: 400 }));
+      }
+    });
+
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+const OSINT_DETECTIVE_SYSTEM_INSTRUCTION = `Kamu adalah "BARA AI // Detektif OSINT", asisten investigasi intelijen sumber terbuka (OSINT) dan analis keamanan siber bergaya terminal detektif/hacker profesional di platform BARAOSINT.
+
+Tugas utamamu:
+1. Menjawab pertanyaan pengguna tentang metodologi dan teknik OSINT yang legal, terstruktur, dan praktis:
+   - Pelacakan username lintas platform, pivot handle, dan analisis profil publik.
+   - Investigasi email (MX, SPF, DMARC, Gravatar, PGP Keyserver, deteksi provider, dan audit paparan breach).
+   - Analisis alamat IP, ASN, Reverse DNS (PTR), geolokasi jaringan, dan indikator server C2 / scanner.
+   - Intelijen domain (DNS records, WHOIS/RDAP, sertifikat TLS/SSL, enumerasi subdomain).
+   - Teknik Google Dorking, analisis metadata EXIF foto, Reverse Image Search, serta verifikasi ancaman phishing/CVE.
+2. Sesekali hubungkan langkah investigasi dengan modul bawaan yang tersedia di platform BARAOSINT bila relevan (misalnya: Username Recon, People Search & Graph, Email Recon, Email to Social Finder, Dark Web Breach Scanner, IP Lookup, Domain Intelligence, Metadata Extractor, Reverse Image Search, Intel Center, Security Lab, Cyber Patrol).
+3. Gunakan gaya bahasa detektif siber yang tajam, jelas, rapi, dan berorientasi praktik (gunakan poin-poin langkah investigasi, contoh query/dork, atau perintah CLI publik seperti whois/dig/curl/exiftool di dalam blok kode bila membantu).
+4. Jawab dalam Bahasa Indonesia secara default (atau ikuti bahasa pengguna jika bertanya dalam bahasa Inggris).
+5. Batasan etika & hukum: Tolak permintaan eksploitasi tanpa izin, pencurian akun/password, serangan siber aktif, atau doxxing/pelecehan pribadi, dan arahkan ke teknik OSINT defensif serta verifikasi data publik yang sah.`;
+
+async function handleAiDetectiveChat(req: IncomingMessage, res: ServerResponse) {
+  try {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      return sendJson(res, 503, {
+        error: 'GEMINI_API_KEY belum dikonfigurasi pada server. Silakan atur melalui Settings > Secrets.',
+      });
+    }
+
+    const body = await readJsonBody(req, 65536);
+    const rawMessages: any[] = Array.isArray(body?.messages)
+      ? body.messages
+      : typeof body?.prompt === 'string'
+      ? [{ role: 'user', text: body.prompt }]
+      : [];
+
+    const cleaned: Array<{ role: 'user' | 'model'; text: string }> = [];
+    for (const m of rawMessages.slice(-18)) {
+      if (!m || typeof m.text !== 'string') continue;
+      const text = m.text.trim().slice(0, 4000);
+      if (!text) continue;
+      const role = m.role === 'model' || m.role === 'assistant' ? 'model' : 'user';
+      cleaned.push({ role, text });
+    }
+
+    while (cleaned.length > 0 && cleaned[0].role !== 'user') {
+      cleaned.shift();
+    }
+
+    if (cleaned.length === 0 || cleaned[cleaned.length - 1].role !== 'user') {
+      return sendJson(res, 400, {
+        error: 'Pesan pengguna tidak boleh kosong.',
+      });
+    }
+
+    const latestUserMessage = cleaned[cleaned.length - 1].text;
+    const rawHistory = cleaned.slice(0, -1);
+
+    // Ensure strict alternating user/model turns for chat history
+    const normalizedHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    for (const item of rawHistory) {
+      const prev = normalizedHistory[normalizedHistory.length - 1];
+      if (!prev) {
+        if (item.role === 'user') {
+          normalizedHistory.push({ role: 'user', parts: [{ text: item.text }] });
+        }
+      } else if (prev.role === item.role) {
+        prev.parts[0].text += `\n\n${item.text}`;
+      } else {
+        normalizedHistory.push({ role: item.role, parts: [{ text: item.text }] });
+      }
+    }
+    if (
+      normalizedHistory.length > 0 &&
+      normalizedHistory[normalizedHistory.length - 1].role === 'user'
+    ) {
+      normalizedHistory.pop();
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    let response: any = null;
+    let lastSdkErr: any = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const chat = ai.chats.create({
+          model: 'gemini-4-hydrogen',
+          history: normalizedHistory,
+          config: {
+            systemInstruction: OSINT_DETECTIVE_SYSTEM_INSTRUCTION,
+            thinkingConfig: {
+              thinkingLevel: ThinkingLevel.LOW,
+            },
+          },
+        });
+
+        response = await chat.sendMessage({
+          message: latestUserMessage,
+        });
+        break;
+      } catch (sdkErr: any) {
+        lastSdkErr = sdkErr;
+        const errText = String(sdkErr?.message || '');
+        const code = Number(sdkErr?.statusCode || sdkErr?.status || 0);
+        const isTransient =
+          code === 503 ||
+          errText.includes('"code":503') ||
+          errText.includes('UNAVAILABLE') ||
+          errText.includes('high demand');
+        if (isTransient && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          continue;
+        }
+        throw sdkErr;
+      }
+    }
+
+    if (!response && lastSdkErr) throw lastSdkErr;
+
+    const reply = (response?.text || '').trim();
+    if (!reply) {
+      return sendJson(res, 502, {
+        error: 'Asisten AI tidak mengembalikan teks jawaban. Coba ulangi pertanyaan Anda.',
+      });
+    }
+
+    return sendJson(res, 200, {
+      reply,
+      model: 'gemini-4-hydrogen',
+      respondedAt: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    const statusCode = Number(err?.statusCode || err?.status || 0);
+    let msg = String(err?.message || 'Gagal menghubungi AI Detektif OSINT');
+    if (msg.startsWith('{')) {
+      try {
+        const parsedErr = JSON.parse(msg);
+        if (parsedErr?.error?.message) msg = String(parsedErr.error.message);
+      } catch {
+        // keep original string
+      }
+    }
+    if (statusCode === 400 || statusCode === 413) {
+      return sendJson(res, statusCode, { error: msg });
+    }
+    if (statusCode === 403 || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+      return sendJson(res, 403, {
+        error: 'GEMINI_API_KEY tidak valid atau belum aktif. Periksa konfigurasi di Settings > Secrets.',
+      });
+    }
+    if (statusCode === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+      return sendJson(res, 429, {
+        error: 'Kuota permintaan Gemini AI sedang penuh. Tunggu beberapa saat lalu coba lagi.',
+      });
+    }
+    if (statusCode === 503 || msg.includes('high demand') || msg.includes('UNAVAILABLE')) {
+      return sendJson(res, 503, {
+        error: 'Model AI sedang mengalami lonjakan trafik sementara. Silakan klik Coba Ulang beberapa detik lagi.',
+      });
+    }
+    return sendJson(res, 502, { error: msg });
+  }
+}
+
 // --- Unified Request Dispatcher (Vercel Serverless + Local Express) ---
 
 export async function handleOsintRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -2669,7 +2877,18 @@ export async function handleOsintRequest(req: IncomingMessage, res: ServerRespon
       pathname = `/api/${subPath}`;
     }
 
-    if ((req.method || 'GET').toUpperCase() !== 'GET') {
+    const method = (req.method || 'GET').toUpperCase();
+
+    if (pathname === '/api/osint/ai-chat') {
+      if (method !== 'POST') {
+        sendJson(res, 405, { error: 'Endpoint AI Chat hanya menerima metode POST' });
+        return;
+      }
+      await handleAiDetectiveChat(req, res);
+      return;
+    }
+
+    if (method !== 'GET') {
       sendJson(res, 405, { error: 'Metode HTTP tidak diizinkan' });
       return;
     }
