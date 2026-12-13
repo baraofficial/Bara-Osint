@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Terminal,
+  Bot,
+  ArrowLeft,
   Send,
   Plus,
   Trash2,
@@ -463,28 +464,38 @@ export const AiDetectivePage: React.FC<AiDetectivePageProps> = ({ onNavigate }) 
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-118px)] min-h-[560px] bg-[#0F0F12] border border-[#262626] rounded-xl overflow-hidden">
-      {/* Top Workspace Header */}
-      <div className="px-4 py-3 bg-[#141418] border-b border-[#262626] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+    <div className="fixed inset-0 z-[60] flex flex-col h-[100dvh] w-screen bg-[#0B0B0E] overflow-hidden">
+      {/* Top Full-Screen Workspace Header */}
+      <div className="px-4 py-3 bg-[#121216] border-b border-[#24242C] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('osint-hub')}
+            className="px-2.5 py-1.5 rounded-lg bg-[#1A1A20] hover:bg-[#24242E] border border-[#2A2A34] text-xs font-medium text-[#CCCCCC] hover:text-white flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+            aria-label="Kembali ke Dashboard BARAOSINT"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Dashboard</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="lg:hidden p-1.5 rounded-lg bg-[#1A1A20] border border-[#2A2A34] text-[#CCCCCC] hover:text-white cursor-pointer"
+            className="lg:hidden p-1.5 rounded-lg bg-[#1A1A20] border border-[#2A2A34] text-[#CCCCCC] hover:text-white cursor-pointer shrink-0"
             aria-label="Daftar sesi chat"
           >
             <Menu className="w-4 h-4" />
           </button>
 
           <div className="w-8 h-8 rounded-lg bg-[#1D1730] border border-[#7C3AED]/50 flex items-center justify-center shrink-0">
-            <Terminal className="w-4 h-4 text-[#22D3EE]" />
+            <Bot className="w-4 h-4 text-[#22D3EE]" />
           </div>
 
           <div className="min-w-0">
             <h1 className="text-sm font-bold text-white truncate">
               AI Chat OSINT · Asisten Detektif
             </h1>
-            <p className="text-[11px] text-[#888894] truncate">
+            <p className="text-[11px] text-[#888894] truncate hidden sm:block">
               Konsultasi teknik OSINT username, email, IP, domain, dorking &amp; analisis forensik
             </p>
           </div>
@@ -624,7 +635,7 @@ export const AiDetectivePage: React.FC<AiDetectivePageProps> = ({ onNavigate }) 
                 <div className="bg-[#131318] border border-[#262630] rounded-xl p-6 space-y-3">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-lg bg-[#1D1730] border border-[#7C3AED]/50 flex items-center justify-center shrink-0">
-                      <Terminal className="w-5 h-5 text-[#22D3EE]" />
+                      <Bot className="w-5 h-5 text-[#22D3EE]" />
                     </div>
                     <div>
                       <h2 className="text-base font-bold text-white">
@@ -690,7 +701,7 @@ export const AiDetectivePage: React.FC<AiDetectivePageProps> = ({ onNavigate }) 
                         <div className="w-full rounded-xl bg-[#131318] border border-[#262630] p-4 space-y-2.5">
                           <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#202028]">
                             <div className="flex items-center gap-2 text-xs">
-                              <Terminal className="w-3.5 h-3.5 text-[#22D3EE]" />
+                              <Bot className="w-3.5 h-3.5 text-[#22D3EE]" />
                               <span className="font-bold text-white">BARA AI Detektif</span>
                               <span className="text-[#555562]" aria-hidden="true">·</span>
                               <span className="font-mono text-[11px] text-[#777784] tabular-nums">

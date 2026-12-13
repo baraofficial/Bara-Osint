@@ -32,7 +32,7 @@ import {
   LogOut,
   X,
   Radio,
-  Terminal,
+  Bot,
 } from 'lucide-react';
 import { MenuId, MenuCategory } from '../types';
 
@@ -52,7 +52,7 @@ const MENU_CATEGORIES: MenuCategory[] = [
       { id: 'cyber', label: 'Cyber', iconName: 'ShieldAlert' },
       { id: 'beranda', label: 'Beranda', iconName: 'Home' },
       { id: 'osint-hub', label: 'OSINT Hub', iconName: 'LayoutGrid' },
-      { id: 'ai-detective', label: 'AI Detektif OSINT', iconName: 'Terminal' },
+      { id: 'ai-detective', label: 'AI Detektif OSINT', iconName: 'Bot' },
     ],
   },
   {
@@ -162,7 +162,7 @@ const renderIcon = (name: string, isActive: boolean, isDanger?: boolean) => {
     case 'Settings': return <Settings {...props} />;
     case 'Bug': return <Bug {...props} />;
     case 'LogOut': return <LogOut {...props} />;
-    case 'Terminal': return <Terminal {...props} />;
+    case 'Bot': return <Bot {...props} />;
     default: return <Radio {...props} />;
   }
 };
